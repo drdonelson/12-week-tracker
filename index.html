@@ -1,192 +1,38 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Execution Tracker</title>
-    <link rel="stylesheet" href="./styles.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <header class="hero">
-        <p class="eyebrow">12 Week Year · Daily execution</p>
-        <h1>Execute consistently, not perfectly.</h1>
-        <p class="hero-copy">
-          85% = WIN. 70% = Warning. Never go to zero — shrink the task, not the day.
-        </p>
-      </header>
-
-      <nav class="tab-nav" aria-label="Sections">
-        <button class="tab-button is-active" data-tab-target="today-panel" type="button">Today</button>
-        <button class="tab-button" data-tab-target="week-panel" type="button">Week</button>
-        <button class="tab-button" data-tab-target="scoreboard-panel" type="button">Scores</button>
-        <button class="tab-button" data-tab-target="kpis-panel" type="button">KPIs</button>
-        <button class="tab-button" data-tab-target="settings-panel" type="button">Settings</button>
-      </nav>
-
-      <main class="layout">
-        <section
-          class="panel panel-today tab-panel is-active"
-          id="today-panel"
-          aria-labelledby="today-heading"
-        >
-          <div class="section-head">
-            <div>
-              <p class="section-label">Today</p>
-              <h2 id="today-heading">Daily execution</h2>
-            </div>
-            <div class="date-picker">
-              <label for="date-input">Date</label>
-              <input id="date-input" type="date" />
-            </div>
-          </div>
-
-          <div class="today-meta">
-            <div class="metric-chip">
-              <span class="metric-label">Daily score</span>
-              <strong id="daily-score">0%</strong>
-            </div>
-            <div class="metric-chip status-chip">
-              <span class="metric-label">Status</span>
-              <strong id="daily-status">Adjust</strong>
-              <span id="status-dot" class="status-dot status-red" aria-hidden="true"></span>
-            </div>
-            <div class="metric-chip">
-              <span class="metric-label">Completed</span>
-              <strong id="daily-completed">0 / 0</strong>
-            </div>
-          </div>
-
-          <div id="checklist" class="checklist" aria-live="polite"></div>
-
-          <details class="details-card">
-            <summary>Main friction today</summary>
-            <label class="notes-field" for="friction-notes">
-              <span>Optional</span>
-              <textarea
-                id="friction-notes"
-                rows="3"
-                placeholder="What got in the way today?"
-              ></textarea>
-            </label>
-          </details>
-
-          <details class="details-card">
-            <summary>Biggest win today</summary>
-            <label class="notes-field" for="win-notes">
-              <span>Optional</span>
-              <textarea
-                id="win-notes"
-                rows="3"
-                placeholder="What worked especially well?"
-              ></textarea>
-            </label>
-          </details>
-        </section>
-
-        <section class="panel tab-panel" id="week-panel" aria-labelledby="week-heading" hidden>
-          <div class="section-head">
-            <div>
-              <p class="section-label">Week</p>
-              <h2 id="week-heading">Weekly score</h2>
-            </div>
-            <div class="week-range" id="week-range"></div>
-          </div>
-
-          <div class="week-summary">
-            <div class="summary-card">
-              <span class="metric-label">Average</span>
-              <strong id="week-average">0%</strong>
-            </div>
-            <div class="summary-card">
-              <span class="metric-label">Best day</span>
-              <strong id="week-best">-</strong>
-            </div>
-            <div class="summary-card">
-              <span class="metric-label">Days tracked</span>
-              <strong id="days-tracked">0</strong>
-            </div>
-          </div>
-
-          <div id="week-bars" class="week-bars" aria-label="Weekly daily scores"></div>
-        </section>
-
-        <section
-          class="panel tab-panel"
-          id="scoreboard-panel"
-          aria-labelledby="scoreboard-heading"
-          hidden
-        >
-          <div class="section-head">
-            <div>
-              <p class="section-label">Scoreboard</p>
-              <h2 id="scoreboard-heading">Recent performance</h2>
-            </div>
-          </div>
-
-          <div id="scoreboard" class="scoreboard"></div>
-        </section>
-
-        <section class="panel tab-panel" id="kpis-panel" aria-labelledby="kpi-heading" hidden>
-          <div class="section-head">
-            <div>
-              <p class="section-label">KPIs</p>
-              <h2 id="kpi-heading">Execution KPIs</h2>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <article class="kpi-card">
-              <span class="metric-label">Current streak</span>
-              <strong id="kpi-streak">0 days</strong>
-              <p>Consecutive days with at least one completed item.</p>
-            </article>
-            <article class="kpi-card">
-              <span class="metric-label">Perfect days</span>
-              <strong id="kpi-perfect">0</strong>
-              <p>Days where every daily checkbox was completed.</p>
-            </article>
-            <article class="kpi-card">
-              <span class="metric-label">Completion rate</span>
-              <strong id="kpi-rate">0%</strong>
-              <p>Average completion across all tracked days.</p>
-            </article>
-          </div>
-
-          <div class="export-section">
-            <p class="section-label" style="margin-bottom:10px">Data export</p>
-            <button id="export-btn" class="export-btn" type="button">Copy data to clipboard</button>
-            <p id="export-status" class="export-status" aria-live="polite"></p>
-            <details class="details-card" style="margin-top:12px">
-              <summary>Raw data preview</summary>
-              <pre id="export-preview" class="export-preview">No data yet.</pre>
-            </details>
-          </div>
-        </section>
-
-        <section class="panel tab-panel" id="settings-panel" aria-labelledby="settings-heading" hidden>
-          <div class="section-head">
-            <div>
-              <p class="section-label">Settings</p>
-              <h2 id="settings-heading">Your daily items</h2>
-            </div>
-          </div>
-
-          <p class="settings-intro">
-            Rename any item to match your own goals. Your changes are saved on this device only.
-          </p>
-
-          <div id="settings-items" class="settings-items"></div>
-
-          <div class="settings-actions">
-            <button id="settings-save-btn" class="export-btn" type="button">Save items</button>
-            <p id="settings-status" class="export-status" aria-live="polite"></p>
-            <button id="settings-reset-btn" class="reset-btn" type="button">Reset to defaults</button>
-          </div>
-        </section>
-      </main>
-    </div>
-
-    <script src="./app.js"></script>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light">
+  <title>Execution Tracker</title>
+  <link rel="stylesheet" href="./workspace.css">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'">
+  <script type="module" src="./tracker.mjs"></script>
+</head>
+<body data-persistence="browser">
+  <div class="shell">
+    <header class="masthead">
+      <a href="#today" class="brand">
+        <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="m8 17 5 5L24 10" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Execution Tracker</span>
+      </a>
+      <span id="save-state" role="status">Loading tracker…</span>
+    </header>
+    <nav class="workspace-nav" aria-label="Workspace">
+      <a href="#today" data-tab="today">Today</a>
+      <a href="#week" data-tab="week">Week</a>
+      <a href="#plan" data-tab="plan">Plan</a>
+      <a href="#projects" data-tab="projects">Projects</a>
+      <a href="#records" data-tab="records">Records</a>
+    </nav>
+    <div id="notice"></div>
+    <main id="workspace" aria-busy="true"><p class="empty">Opening your tracker…</p></main>
+  </div>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <div id="editor-content"></div>
+  </dialog>
+  <input id="import-file" type="file" accept="application/json,.json" hidden>
+  <noscript>This tracker needs JavaScript to load and save your work. <a href="./legacy.html">Open the legacy tracker</a>.</noscript>
+</body>
 </html>
