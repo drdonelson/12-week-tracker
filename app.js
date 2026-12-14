@@ -306,7 +306,7 @@ function renderKpisAndScoreboard() {
       row.innerHTML = `
         <div>
           <strong>${formatFullDate(date)}</strong>
-          <span>${getScoreboardSubtitle(entry)}</span>
+          <span>${escapeHtml(getScoreboardSubtitle(entry))}</span>
         </div>
         <span class="score-pill">${score}%</span>
         <span>${countCompleted(entry)}/${dailyItems.length}</span>
