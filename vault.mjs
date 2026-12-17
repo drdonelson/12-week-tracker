@@ -50,6 +50,16 @@ async function decode(envelope, key) {
   return validateState(JSON.parse(decoder.decode(opened)));
 }
 
+export async function readExistingVault(passphrase) {
+  const raw = localStorage.getItem(STORAGE);
+  if (!raw) return null;
+  const envelope = parseEnvelope(raw);
+  const key = await deriveKey(passphrase, base64ToBytes(envelope.salt));
+  return decode(envelope, key).catch(() => { throw Error('The vault could not be unlocked with that passphrase.'); });
+}
+
+export const vaultExists = () => Boolean(localStorage.getItem(STORAGE));
+
 const withLock = (apply) => navigator.locks ? navigator.locks.request(STORAGE, apply) : apply();
 
 export function connectBrowser({ changed, status }) {

@@ -9,7 +9,15 @@ export const SINGLETONS = ['northStar', 'annual', 'settings'];
 const DAY_MS = 86400000;
 export const list = (records) => Object.values(records);
 export const copy = (value) => JSON.parse(JSON.stringify(value));
-export const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Postgres JSONB canonicalizes object keys, including keys inside records.
+export function equal(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((entry, index) => equal(entry, b[index]));
+  const keys = Object.keys(a).filter((key) => a[key] !== undefined);
+  return keys.length === Object.keys(b).filter((key) => b[key] !== undefined).length
+    && keys.every((key) => Object.hasOwn(b, key) && equal(a[key], b[key]));
+}
 export const id = () => globalThis.crypto.randomUUID?.() ?? [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
   .map((byte) => byte.toString(16).padStart(2, '0')).join('');
 export const dateKey = (date = new Date()) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
@@ -89,6 +97,8 @@ export function validateState(state) {
       throw Error('Work sessions need a milestone and any scheduled date must fall within its cycle.');
     }
   }
+  if (state.settings.target !== undefined && (!Number.isInteger(state.settings.target)
+      || state.settings.target < 1 || state.settings.target > 100)) throw Error('Set an execution target from 1 to 100%.');
   if (!['A', 'B'].includes(state.settings.activeScenario)
       || (state.settings.activeScenario === 'B' && (!state.settings.fundingApproved || !state.settings.practiceCapacityConfirmed))) {
     throw Error('Scenario B requires explicit approval and confirmation of practice financial capacity.');
@@ -251,7 +261,7 @@ export function allScores(state, today) {
     for (let start = weekStart(cycle.start); start <= through; start = addDays(start, 7)) {
       const end = addDays(start, 6);
       weeks.push({ cycleId: cycle.id, cycle: cycle.title, week: weekNumber(cycle, start), start, end,
-        target: TARGET, ...score(occurrencesBetween(state, start, end).filter((row) => row.cycleId === cycle.id)) });
+        target: state.settings.target ?? TARGET, ...score(occurrencesBetween(state, start, end).filter((row) => row.cycleId === cycle.id)) });
     }
     return weeks;
   });

@@ -1,0 +1,38 @@
+name: Deploy Execution Tracker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: tracker-pages
+  cancel-in-progress: false
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          TRACKER_SUPABASE_URL: ${{ vars.TRACKER_SUPABASE_URL }}
+          TRACKER_SUPABASE_KEY: ${{ vars.TRACKER_SUPABASE_KEY }}
+          TRACKER_GUEST_ONLY: ${{ vars.TRACKER_GUEST_ONLY }}
+          TRACKER_PUBLIC_SIGNUP: ${{ vars.TRACKER_PUBLIC_SIGNUP }}
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v4
+        id: deployment

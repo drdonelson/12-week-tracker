@@ -1,0 +1,36 @@
+project_id = "execution-tracker"
+
+[api]
+port = 56821
+
+[db]
+port = 56822
+shadow_port = 56820
+major_version = 17
+
+[studio]
+port = 56823
+
+[inbucket]
+port = 56824
+
+[auth]
+site_url = "http://127.0.0.1:8788/"
+enable_signup = false
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+otp_expiry = 1800
+
+[auth.email.template.invite]
+subject = "Your Execution Tracker invitation"
+content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.recovery]
+subject = "Reset your Execution Tracker password"
+content_path = "./supabase/templates/recovery.html"
+
+[functions.delete-tracker-account]
+verify_jwt = false

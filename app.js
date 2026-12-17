@@ -9,7 +9,7 @@ const DEFAULT_ITEMS = [
   },
   {
     id: "ceo-block",
-    title: "CEO Block",
+    title: "Focus Block",
     description: "Did you complete 45–60 min of strategic work? Systems, growth, leadership — NOT email or firefighting.",
   },
   {
@@ -19,8 +19,8 @@ const DEFAULT_ITEMS = [
   },
   {
     id: "marriage",
-    title: "Marriage Action",
-    description: "1 intentional act toward Jodi: thoughtful text, physical affection, doing something helpful.",
+    title: "Relationship Check-in",
+    description: "Do one thoughtful thing for someone close to you.",
   },
   {
     id: "wellness",
