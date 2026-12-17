@@ -3,10 +3,18 @@ import { MAPS, TARGET, DAY_NAMES, addDays, allScores, blocksOn, capacityOn, carr
   occurrencesBetween, priorityRank, reschedule, score, updateOccurrence, validateState, weekDays, weekNumber, weekStart
 } from './model.mjs';
 import { connect } from './sync.mjs';
-import { connectBrowser } from './vault.mjs';
+import { connectBrowser, readExistingVault, vaultExists } from './vault.mjs';
+import { LEGACY_KEYS, legacyArchive, mergeImport } from './migration.mjs';
 
 const main = document.querySelector('#workspace');
-const browserOnly = document.body.dataset.persistence === 'browser';
+const cloudAvailable = document.body.dataset.persistence === 'cloud';
+const cloudMode = cloudAvailable && new URLSearchParams(location.search).get('mode') !== 'guest';
+const browserOnly = document.body.dataset.persistence === 'browser' || (cloudAvailable && !cloudMode);
+let sync;
+let client;
+let user;
+let cloudTransport;
+let showAuth;
 const notice = document.querySelector('#notice');
 const dialog = document.querySelector('#editor');
 const editor = document.querySelector('#editor-content');
@@ -20,7 +28,6 @@ const QUESTIONS = [
   ['delegate', 'What can I delegate?'], ['stop', 'What should I stop doing?'], ['priorities', 'What are next week’s three priorities?'],
   ['alignment', 'Did my time allocation reflect my actual life priorities?'],
 ];
-const LEGACY_KEYS = ['execution-tracker-v1', 'execution-tracker-items-v1'];
 const LEGACY_ITEMS = ['Plan the day', 'CEO Block', 'Workout', 'Marriage Action', 'Breathing / Reset'];
 const LEGACY_IDS = ['plan', 'ceo-block', 'workout', 'marriage', 'wellness'];
 const formatDay = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -79,33 +86,30 @@ function browserLegacy() {
 }
 
 async function archiveLegacy(raw) {
-  const values = Object.fromEntries(LEGACY_KEYS.map((key) => [key, raw[key] ?? null]));
-  if (!Object.values(values).some((value) => typeof value === 'string')) return false;
-  if (Object.values(values).some((value) => value !== null && typeof value !== 'string')) throw Error('Invalid legacy record export.');
-  if (list(state.legacy).some((entry) => equal(entry.raw, values))) return false;
-  const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(values)));
-  const key = [...new Uint8Array(fingerprint)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  commit((data) => { data.legacy[key] ??= { id: key, capturedAt: new Date().toISOString(), raw: values }; });
+  const archive = await legacyArchive(raw);
+  if (!archive || list(state.legacy).some((entry) => equal(entry.raw, archive.raw))) return false;
+  commit((data) => { data.legacy[archive.id] ??= archive; });
   return true;
 }
 
 function readBrowserHistory() {
+  if (cloudMode) return;
   try { void archiveLegacy(browserLegacy()).catch(() => {}); } catch { /* Storage permission is handled by sync. */ }
 }
 
-const sync = (browserOnly ? connectBrowser : connect)({
+const callbacks = {
   changed(next) {
     initialized = true;
     refreshDate();
+    state = next;
     if (next) {
-      state = next;
       snapshot();
       readBrowserHistory();
     }
     render();
   },
   status(message) { status.textContent = message; },
-});
+};
 
 function commit(apply) {
   if (sync.conflict()) throw Error('Resolve the sync conflict before editing.');
@@ -139,14 +143,17 @@ function render() {
     if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  const conflict = sync.conflict();
+  const conflict = sync?.conflict();
   notice.innerHTML = conflict ? `<div class="notice"><p>Two copies changed the same records. Export a backup or resolve the conflict to resume saving.</p>
     <div class="flex gap">${lineButton('Resolve conflict', 'conflict')}${lineButton('Export local copy', 'export')}</div></div>` : '';
   if (!state) {
     if (!initialized) return;
     main.setAttribute('aria-busy', 'false');
+    if (showAuth && !user) return;
     if (browserOnly) { renderVaultPrompt(); return; }
-    main.innerHTML = `<h1>Couldn’t open the tracker</h1>
+    main.innerHTML = cloudMode ? `<h1>Couldn’t open your workspace</h1>
+      <p>Reconnect to load your cloud workspace.</p>${lineButton('Retry', 'retry')}`
+      : `<h1>Couldn’t open the tracker</h1>
       ${empty('Open the private tracker server or reconnect to load your plan.')}
       <div class="flex">${lineButton('Retry', 'retry')} ${linkTo('./legacy.html', 'Open legacy tracker')}</div>`;
     return;
@@ -154,9 +161,10 @@ function render() {
   initialized = true;
   main.setAttribute('aria-busy', 'false');
   main.innerHTML = SECTIONS[tab]();
-  if (browserOnly && !list(state.cycles).length) {
-    notice.innerHTML = `<section class="notice"><p>Import your private plan to load your cycles and tactics on this device.</p>
-      <div class="flex gap">${lineButton('Import private plan', 'import', '', 'primary')}${linkTo('./legacy.html', 'Open original tracker')}</div></section>`;
+  if (!conflict && !list(state.cycles).length && tab === 'today') {
+    notice.innerHTML = `<section class="notice"><p>Start with a long-term vision, an annual objective and an execution cycle. Choose one to three goals and schedule measurable weekly tactics.</p>
+      <div class="flex gap">${linkTo('#plan', 'Open Plan')}${lineButton('Try a fictional example', 'example')}
+      ${cloudMode ? lineButton('Migrate from this browser', 'migrate') : lineButton('Import a plan or backup', 'import')}</div></section>`;
   }
   for (const detail of main.querySelectorAll('details[data-open]')) {
     if (open.includes(detail.dataset.open)) detail.open = true;
@@ -176,6 +184,7 @@ function renderVaultPrompt() {
     return;
   }
   main.innerHTML = pageHead(existing ? 'Unlock your tracker' : 'Set up your tracker', 'Encrypted storage on this device')
+    + (cloudAvailable ? linkTo('./', 'Open cloud tracker') : '')
     + panel(existing ? 'Private workspace' : 'Create a private workspace', `<p class="muted">Your new records stay in this browser.
       You can still open the original checklist and its history.</p>
       <form id="unlock-form" class="form-fields gap">
@@ -314,6 +323,7 @@ function weekView() {
   const rows = occurrencesBetween(state, start, end);
   const sessions = list(state.sessions).filter((session) => session.date && inRange(session.date, start, end));
   const stats = score(rows);
+  const target = state.settings.target ?? TARGET;
   const planned = sum(rows.filter(countable), 'minutes') + sum(sessions, 'minutes');
   const actual = sum(rows, 'actual') + sum(sessions, 'actual');
   const available = weekDays(start).reduce((total, date) => total + capacityOn(state, date), 0);
@@ -331,7 +341,7 @@ function weekView() {
   const title = active.map((cycle) => cycle.title + ' · Week ' + weekNumber(cycle, start) + (partial(cycle, start) ? ' (partial)' : '')).join(' / ');
   return pageHead('Week', title || 'Review, recovery and planning', dateBar(selectedDate, 7))
     + `<div class="tiles">
-      <div><small>Execution · ${TARGET}% target</small><strong class="${stats.percent >= TARGET ? 'achieved' : ''}">${stats.percent === null ? '—' : stats.percent + '%'}</strong></div>
+      <div><small>Execution · ${target}% target</small><strong class="${stats.percent >= target ? 'achieved' : ''}">${stats.percent === null ? '—' : stats.percent + '%'}</strong></div>
       <div><small>Completed / scheduled</small><strong>${stats.completed} / ${stats.scheduled}</strong>${stats.excluded ? '<small>' + stats.excluded + ' documented exclusions</small>' : ''}</div>
       <div><small>Estimated / actual</small><strong>${minutes(planned)} / ${minutes(actual)}</strong></div>
       <div><small>Available capacity · ${state.settings.activeScenario}</small><strong>${minutes(available)}</strong></div>
@@ -400,9 +410,10 @@ function planView() {
       '<p class="muted">Financial aspirations are targets and depend on financial capacity.</p>'
       + (list(state.commitments).map((item) => recordRow(item, 'commitment', item.status)).join('') || empty('No supporting commitments.')), lineButton('Add', 'commitment'))
     + panel('Execution cycles', cycles.map(cycleCard).join('') || empty('Add a cycle to start planning.'), lineButton('Add cycle', 'cycle'))
+    + panel('Execution target', '<p>' + (state.settings.target ?? TARGET) + '% weekly completion</p>', lineButton('Edit target', 'target'))
     + collections('initiatives', 'Supporting initiatives', 'initiative', 'Initiatives stay outside the weekly score. Deferred ideas and funding decisions can live here.')
-    + collections('constraints', 'Software financial constraints', 'constraint', 'Figures and proposed commitments are editable planning inputs.')
-    + panel('Capacity and schedules', `<p><strong>Scenario ${state.settings.activeScenario}</strong> · ${state.settings.activeScenario === 'B' ? 'Three clinical days, one initiative day and a CEO day' : 'Four clinical days and a CEO day'}</p>
+    + collections('constraints', 'Financial constraints', 'constraint', 'Figures and proposed commitments are editable planning inputs.')
+    + panel('Capacity and schedules', `<p><strong>Scenario ${state.settings.activeScenario}</strong> </p>
       <p class="muted">Available blocks set capacity. Protected blocks take precedence. Times marked provisional can be adjusted.</p>
       <div class="flex gap">${lineButton('Change scenario', 'scenario')}${lineButton('Add time block', 'block')}</div>`
       + ['A', 'B', 'both'].map((scenario) => `<details data-open="scenario-${scenario}"><summary>${scenario === 'both' ? 'Shared and protected blocks' : 'Scenario ' + scenario}</summary>${schedule
@@ -514,6 +525,8 @@ function recordsView() {
       + '<div class="flex gap">' + linkTo('./legacy.html', 'Open original tracker') + lineButton('Import legacy archive', 'import') + '</div>')
     + panel('Daily habits', list(state.habits).map((item) => recordRow(item, 'habit', item.retired ? 'Retired' : '')).join('') || empty('No habits configured.'),
       lineButton('Add habit', 'habit'))
+    + (cloudMode ? panel('Migrate browser records', '<p class="muted">Make a backup of this browser’s guest vault and checklist, then import it into this private account. Repeat for every device that has records.</p>',
+      lineButton('Back up browser records', 'migrate')) : '')
     + panel('Backups and transfer', '<p class="muted">Backup files contain your private plan, check-ins and archived history. Store them privately.</p>'
       + '<div class="flex gap">' + lineButton('Export full backup', 'export') + lineButton('Import backup', 'import')
       + (sync.backups().length ? lineButton('Export browser drafts', 'export-drafts') : '') + '</div>');
@@ -536,7 +549,7 @@ const checkChoice = (name, label, options) => field(name, label, 'checks', { opt
 function fieldHTML(config, value) {
   const { name, label, type } = config;
   const inputId = 'f-' + name;
-  const attributes = ['required', 'min', 'max', 'maxlength', 'placeholder'].map((item) => config[item] === undefined ? ''
+  const attributes = ['required', 'min', 'max', 'maxlength', 'placeholder', 'autocomplete'].map((item) => config[item] === undefined ? ''
     : item === 'required' ? attr(item, config[item]) : ' ' + item + '="' + esc(config[item]) + '"').join('');
   const extra = config.hint ? '<small>' + esc(config.hint) + '</small>' : '';
   if (type === 'checkbox') return `<label class="field check-field"><input type="checkbox" name="${name}"${attr('checked', value)}>${esc(label)}</label>${extra}`;
@@ -557,13 +570,16 @@ function openEditor(title, record, fields, submit, options = {}) {
     <p class="error gap" id="form-error" role="alert"></p>
     <div class="form-actions"><button class="primary">${esc(options.save ?? 'Save')}</button>${options.actions ?? ''}</div></form>`;
   const form = editor.querySelector('form');
-  form.onsubmit = (event) => {
+  form.onsubmit = async (event) => {
     event.preventDefault();
+    const submitButton = form.querySelector('.primary');
+    if (submitButton.disabled) return;
     const formData = new FormData(form);
     const values = {};
     for (const config of fields) {
       const { type, name } = config;
-      const raw = (formData.get(name) ?? '').trim();
+      const input = formData.get(name) ?? '';
+      const raw = type === 'password' ? input : input.trim();
       values[name] = type === 'checkbox' ? formData.has(name) : type === 'number' ? (raw === '' ? '' : Number(raw))
         : type === 'checks' ? formData.getAll(name).map(Number) : raw;
       if (config.required && !raw && type !== 'number') {
@@ -572,10 +588,13 @@ function openEditor(title, record, fields, submit, options = {}) {
       }
     }
     try {
-      submit(values);
-      dialog.close();
+      submitButton.disabled = true;
+      await submit(values);
+      if (form.isConnected && dialog.open) dialog.close();
     } catch (error) {
       form.querySelector('#form-error').textContent = error.message;
+    } finally {
+      submitButton.disabled = false;
     }
   };
   if (options.onchange) {
@@ -906,7 +925,7 @@ function downloadable(name, body, type = 'application/json') {
 }
 
 function backup() {
-  return { format: 'execution-tracker-backup', exportedAt: new Date().toISOString(), state, weeklyScores: allScores(state, currentDate), legacyScores: legacyRows() };
+  return { format: 'execution-tracker-backup', exportedAt: new Date().toISOString(), state, ...(user ? { profile: { email: user.email, displayName: user.user_metadata?.display_name ?? '' } } : {}), weeklyScores: allScores(state, currentDate), legacyScores: legacyRows() };
 }
 
 function safeCSV(value) {
@@ -935,15 +954,26 @@ async function importBackup(file) {
   if (file.size > 16 * 1024 * 1024) throw Error('The selected file is too large.');
   const parsed = JSON.parse(await file.text());
   if (parsed?.format === 'execution-tracker-legacy' || LEGACY_KEYS.some((key) => Object.hasOwn(parsed ?? {}, key))) {
+    if (cloudMode) {
+      const archive = await legacyArchive(parsed.raw ?? parsed);
+      if (!archive) throw Error('The archive has no records.');
+      previewImport(createState({ legacy: { [archive.id]: archive } }));
+      return 'Review the import before applying it.';
+    }
     if (!await archiveLegacy(parsed.raw ?? parsed)) throw Error('This legacy snapshot was already imported or contains no records.');
     return 'Legacy archive imported.';
   }
+  const isServerSnapshot = Number.isSafeInteger(parsed?.revision) && parsed.revision >= 0 && parsed.state;
   const isPlan = !parsed?.schema && parsed?.northStar && parsed?.annual && parsed?.cycles && parsed?.tactics;
-  if (!isPlan && parsed?.format !== 'execution-tracker-backup') {
+  if (!isPlan && !isServerSnapshot && parsed?.format !== 'execution-tracker-backup') {
     throw Error('Select the private plan, a full tracker backup, or a legacy JSON archive.');
   }
-  if (isPlan && list(state.cycles).length) throw Error('A plan is already loaded. Existing records were preserved.');
+  if (isPlan && !cloudMode && list(state.cycles).length) throw Error('A plan is already loaded. Existing records were preserved.');
   const incoming = validateState(isPlan ? createState(parsed) : parsed.state);
+  if (cloudMode) {
+    previewImport(incoming);
+    return 'Review the import before applying it.';
+  }
   commit((data) => {
     for (const group of MAPS) {
       for (const [key, value] of Object.entries(incoming[group])) {
@@ -965,7 +995,119 @@ async function importBackup(file) {
   return isPlan ? 'Private plan imported.' : 'Backup imported.';
 }
 
+function previewImport(incoming) {
+  const initial = mergeImport(state, incoming);
+  openEditor('Import into this account', { choice: '' }, initial.conflicts.length ? [
+    choice('choice', 'When the same record differs', [['', 'Choose a copy'], ['cloud', 'Keep the cloud record'], ['import', 'Use the imported record']], true),
+  ] : [], (values) => {
+    const latest = mergeImport(state, incoming);
+    if (latest.conflicts.some((label) => !initial.conflicts.includes(label))) {
+      throw Error('The cloud copy changed. Reopen the import to review the overlap.');
+    }
+    const { state: merged } = mergeImport(state, incoming, values.choice ?? 'cloud');
+    commit((data) => { Object.assign(data, merged); });
+    void verifyImport(state);
+  }, { details: '<p class="muted">' + esc(user.email) + ' · ' + initial.conflicts.length
+    + ' overlapping records with different contents. Backups and the original browser records remain available.</p>'
+    + lineButton('Export current workspace', 'export') });
+}
+
+async function verifyImport(expected) {
+  try {
+    await sync.sync();
+    if (sync.pending() && !sync.conflict()) await sync.sync();
+    const saved = await cloudTransport();
+    if (equal(expected, saved.state)) {
+      notice.innerHTML = '<p class="notice" role="status">Import verified against your cloud workspace.</p>';
+    } else {
+      notice.innerHTML = '<p class="notice" role="status">Cloud verification is pending. Use Sync now and check the imported records or retry the same backup.</p>';
+    }
+  } catch (error) {
+    displayError(error);
+  }
+}
+
+function migrateBrowser() {
+  let encrypted;
+  try { encrypted = vaultExists(); }
+  catch (error) { displayError(error); return; }
+  openEditor('Back up this browser', {}, encrypted ? [
+    field('passphrase', 'Existing vault passphrase', 'password', { required: true, autocomplete: 'off' }),
+  ] : [], async ({ passphrase }) => {
+    const incoming = await readExistingVault(passphrase) ?? createState();
+    const archive = await legacyArchive(browserLegacy());
+    if (archive && !incoming.legacy[archive.id]) incoming.legacy[archive.id] = archive;
+    if (equal(incoming, createState())) throw Error('No guest records were found in this browser.');
+    downloadable('execution-tracker-migration-' + currentDate + '.json', JSON.stringify({
+      format: 'execution-tracker-backup', exportedAt: new Date().toISOString(), state: incoming,
+      weeklyScores: allScores(incoming, currentDate),
+    }, null, 2));
+    notice.innerHTML = '<p class="notice">Save the downloaded backup in a private location, then use Import backup on the Records tab.</p>';
+  }, { details: '<p class="muted">This downloads a readable backup of the guest records. The vault and checklist remain on this device.</p>' });
+}
+
+function example() {
+  const start = currentDate;
+  openEditor('Add a fictional example', {}, [], () => {
+    if (list(state.cycles).length) throw Error('An example requires a workspace without cycles.');
+    const cycleId = id();
+    const objectiveId = id();
+    const goalId = id();
+    const tacticId = id();
+    commit((data) => {
+      if (!data.northStar.text) data.northStar = { year: Number(start.slice(0, 4)) + 3, text: 'Run welcoming neighborhood repair workshops.' };
+      data.objectives[objectiveId] = { id: objectiveId, title: 'Start a community repair club', order: 1 };
+      data.cycles[cycleId] = { id: cycleId, title: 'Pilot a repair workshop', start, end: addDays(start, 83), kind: 'standard' };
+      data.goals[goalId] = { id: goalId, cycleId, objectiveId, title: 'Host two workshop sessions', targets: 'Lag measure: two sessions held.' };
+      data.tactics[tacticId] = { id: tacticId, goalId, title: 'Contact two potential volunteers', measure: 'lead', frequency: 'weekly',
+        days: [weekDays(start).indexOf(start) + 1], effective: start, minutes: 25, priority: 'must' };
+    });
+  }, { details: '<p class="muted">Add an editable 12-week cycle, objective, goal and weekly tactic based on a fictional repair club.</p>' });
+}
+
+async function signOut() {
+  await sync.sync();
+  if (sync.pending()) throw Error('Finish syncing or resolve conflicts before signing out. Browser drafts can be exported in Records.');
+  const { error } = await client.auth.signOut({ scope: 'local' });
+  if (error) throw error;
+}
+
 const actions = {
+  migrate: migrateBrowser,
+  example,
+  target() {
+    openEditor('Weekly execution target', { target: state.settings.target ?? TARGET }, [
+      field('target', 'Target percentage', 'number', { min: 1, max: 100, required: true }),
+    ], ({ target }) => commit((data) => { data.settings.target = target; }));
+  },
+  account() {
+    openEditor('Your account', { displayName: user.user_metadata?.display_name ?? '' }, [field('displayName', 'Display name')], async ({ displayName }) => {
+      const result = await client.auth.updateUser({ data: { display_name: displayName } });
+      if (result.error) throw result.error;
+      user = result.data.user;
+    }, { details: '<p>' + esc(user.email) + '</p><div class="flex gap">'
+      + lineButton('Sign out of this device', 'sign-out') + lineButton('Delete account…', 'delete-account') + '</div>' });
+  },
+  'sign-out'() { void signOut().catch(displayError); },
+  'delete-account'() {
+    dialog.close();
+    openEditor('Permanently delete account', {}, [
+      field('password', 'Current password', 'password', { required: true, autocomplete: 'current-password' }),
+      checkbox('confirmation', 'Delete my cloud workspace and account permanently'),
+    ], async ({ password, confirmation }) => {
+      if (!confirmation) throw Error('Confirm that you want to delete your account and cloud workspace.');
+      const result = await client.functions.invoke('delete-tracker-account', { body: { password } });
+      if (result.error) {
+        const problem = await result.error.context?.json?.().catch(() => null);
+        throw Error(problem?.message ?? result.error.message);
+      }
+      sync.stop({ eraseDrafts: true });
+      // Deletion revokes the account, so clear the local session even if server logout fails.
+      await client.auth.signOut({ scope: 'local' });
+      localStorage.removeItem('execution-tracker-auth-' + document.body.dataset.cloudUrl);
+      location.replace('./');
+    }, { details: '<p class="muted">Export a backup first if you want to keep your records.</p>' + (state ? lineButton('Export full backup', 'export') : '') });
+  },
   retry() { void sync.sync(); },
   close() { dialog.close(); },
   'date-shift'(key) { selectedDate = addDays(selectedDate, Number(key)); render(); },
@@ -1037,10 +1179,11 @@ const actions = {
     const problem = sync.conflict();
     if (!problem) return;
     openEditor('Resolve sync conflict', { source: '' }, [
-      choice('source', 'Use this copy for the conflicting records', [['', 'Choose a copy'], ['server', browserOnly ? 'Latest saved browser copy' : 'Latest server copy'], ['local', 'This browser’s copy']], true),
+      choice('source', problem.wholeCopy ? 'Keep this entire workspace' : 'Use this copy for the conflicting records', [['', 'Choose a copy'], ['server', browserOnly ? 'Latest saved browser copy' : 'Latest server copy'], ['local', 'This browser’s copy']], true),
     ], ({ source }) => {
       sync.resolve(source === 'local');
-    }, { details: '<p class="muted gap">' + esc(problem.labels.length + ' conflicting records. Edits to other records are kept from both copies.') + '</p>' });
+    }, { details: '<p class="muted gap">' + esc(problem.wholeCopy ? 'The combined plan breaks scheduling or record links. Export a backup and choose a complete workspace copy.'
+      : problem.labels.length + ' conflicting records. Edits to other records are kept from both copies.') + '</p>' });
   },
 };
 
@@ -1110,4 +1253,42 @@ main.addEventListener('change', (event) => {
 });
 
 tab = Object.hasOwn(SECTIONS, location.hash.slice(1)) ? location.hash.slice(1) : 'today';
-sync.start();
+async function start() {
+  if (document.body.hasAttribute('data-built')) {
+    const base = new URL('./', location.href);
+    navigator.serviceWorker?.register(new URL('sw.js', base)).catch(() => {});
+  }
+  if (!cloudMode) {
+    sync = (browserOnly ? connectBrowser : connect)(callbacks);
+    sync.start();
+    return;
+  }
+  const [{ cloudClient, workspaceTransport }, { renderAuth }] = await Promise.all([import('./cloud.mjs'), import('./auth-ui.mjs')]);
+  const { cloudUrl, cloudKey, publicSignup } = document.body.dataset;
+  client = cloudClient(cloudUrl, cloudKey);
+  const { data } = await client.auth.getSession();
+  user = data.session?.user;
+  main.setAttribute('aria-busy', 'false');
+  if (!user?.email_confirmed_at) {
+    document.querySelector('.workspace-nav').hidden = true;
+    status.textContent = 'Cloud workspace';
+    showAuth = true;
+    renderAuth(main, client, { publicSignup: publicSignup === 'true' });
+    return;
+  }
+  document.querySelector('#account-button').hidden = false;
+  const owner = user.id;
+  cloudTransport = workspaceTransport(client, owner);
+  sync = connect({ ...callbacks, scope: cloudUrl + ':' + owner, transport: cloudTransport });
+  client.auth.onAuthStateChange((_event, session) => {
+    if (session?.user?.id === owner) return;
+    sync.stop();
+    state = null;
+    if (dialog.open) dialog.close();
+    main.replaceChildren();
+    notice.replaceChildren();
+    location.replace('./');
+  });
+  sync.start();
+}
+void start().catch((error) => { main.textContent = 'Could not start the tracker. Reload to retry. ' + error.message; });

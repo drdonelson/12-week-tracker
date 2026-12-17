@@ -6,8 +6,11 @@
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light">
   <title>Execution Tracker</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon.png">
+  <meta name="theme-color" content="#f4f6fb">
   <link rel="stylesheet" href="./workspace.css">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'">
   <script type="module" src="./tracker.mjs"></script>
 </head>
 <body data-persistence="browser">
@@ -17,6 +20,7 @@
         <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="m8 17 5 5L24 10" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Execution Tracker</span>
       </a>
+      <button type="button" id="account-button" data-action="account" hidden>Account</button>
       <span id="save-state" role="status">Loading tracker…</span>
     </header>
     <nav class="workspace-nav" aria-label="Workspace">

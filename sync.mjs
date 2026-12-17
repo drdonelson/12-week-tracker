@@ -8,9 +8,9 @@ function readLocal(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 
-function localDrafts() {
+function localDrafts(prefix) {
   try {
-    return Object.keys(localStorage).filter((key) => key.startsWith(PREFIX)).map((key) => [key, readLocal(key)])
+    return Object.keys(localStorage).filter((key) => key.startsWith(prefix)).map((key) => [key, readLocal(key)])
       .filter(([, item]) => item?.draft && item?.base).sort((a, b) => b[1].at - a[1].at);
   } catch {
     return [];
@@ -33,17 +33,21 @@ async function request(options) {
   return { ...result, conflict: response.status === 409 };
 }
 
-export function connect({ changed, status }) {
-  const key = PREFIX + id();
-  const stored = localDrafts()[0];
+export function connect({ changed, status, scope, transport = request }) {
+  const prefix = scope ? 'execution-tracker-cloud-draft-' + scope + ':' : PREFIX;
+  const cache = scope ? 'execution-tracker-cloud-cache-' + scope : CACHE;
+  const key = prefix + id();
+  const savedLabel = scope ? 'Synced to private workspace' : 'Saved to private server';
+  const stored = localDrafts(prefix)[0];
   let recovered = stored;
-  let current = stored?.[1] ?? readLocal(CACHE);
+  let current = stored?.[1] ?? readLocal(cache);
   let pending = Boolean(stored);
-  let syncing = false;
+  let inFlight;
   let retrySoon = false;
   let conflict;
   let localOK = true;
   let timer;
+  let stopped = false;
 
   function saveLocal(storageKey, value) {
     try {
@@ -70,7 +74,7 @@ export function connect({ changed, status }) {
   }
 
   function confirm(revision, state) {
-    saveLocal(CACHE, { revision, base: state, draft: state });
+    saveLocal(cache, { revision, base: state, draft: state });
     clearSavedDrafts();
   }
 
@@ -95,21 +99,31 @@ export function connect({ changed, status }) {
     changed(current.draft);
   }
 
-  async function sync() {
-    if (syncing) { retrySoon = true; return; }
-    if (conflict) return;
-    syncing = true;
+  async function exchange() {
     try {
+      if (stopped) return;
+      if (scope && !pending) {
+        recovered = localDrafts(prefix)[0];
+        if (recovered) {
+          validateState(recovered[1].draft);
+          validateState(recovered[1].base);
+          current = recovered[1];
+          pending = true;
+          changed(current.draft);
+        }
+      }
       if (pending) {
         const submitted = current.draft;
-        const remote = await request({ method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Tracker-Write': '1' },
+        const remote = await transport({ method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Tracker-Write': '1' },
           body: JSON.stringify({ revision: current.revision, state: submitted }) });
+        if (stopped) return;
         if (remote.conflict) {
           validateState(remote.state);
           const merged = mergeStates(current.base, current.draft, remote.state);
-          try { validateState(merged.state); } catch { merged.conflicts.push('Interdependent plan records'); }
-          if (merged.conflicts.length) {
-            conflict = { remote, labels: merged.conflicts };
+          let wholeCopy = false;
+          try { validateState(merged.state); } catch { wholeCopy = true; }
+          if (wholeCopy || merged.conflicts.length) {
+            conflict = { remote, labels: merged.conflicts, wholeCopy };
             status('Sync needs attention');
             changed(current.draft);
             return;
@@ -121,30 +135,41 @@ export function connect({ changed, status }) {
           pending = !equal(current.draft, submitted);
           if (pending) { journal(); retrySoon = true; }
           else confirm(remote.revision, submitted);
+          if (scope && localDrafts(prefix).length) retrySoon = true;
         }
       } else {
-        const remote = await request();
-        validateState(remote.state);
+        const remote = await transport(undefined, current?.revision);
+        if (stopped) return;
         if (pending) {
           retrySoon = true;
           return;
         }
+        if (remote.unchanged) { status(savedLabel); return; }
+        validateState(remote.state);
         const before = current?.draft;
         current = { revision: remote.revision, base: remote.state, draft: remote.state };
         confirm(remote.revision, remote.state);
         if (!equal(before, remote.state)) changed(current.draft);
         if (pending) retrySoon = true;
       }
-      status(pending ? 'Saved on device · syncing…' : 'Saved to private server');
+      status(pending ? 'Saved on device · syncing…' : savedLabel);
     } catch (error) {
+      if (stopped) return;
       status(pending
-        ? localOK ? 'Saved on device · sync pending' : 'Unsaved · keep this page open and export a backup'
+        ? localOK ? 'Saved on device · ' + (navigator.onLine ? error.message : 'offline, sync pending') : 'Unsaved · keep this page open and export a backup'
         : current ? 'Offline · using saved copy' : error.message);
       if (!current) changed(null);
     } finally {
-      syncing = false;
-      if (retrySoon) { retrySoon = false; setTimeout(sync, 0); }
+      inFlight = null;
+      if (retrySoon && !stopped) { retrySoon = false; setTimeout(sync, 0); }
     }
+  }
+
+  function sync() {
+    if (conflict || stopped) return Promise.resolve();
+    if (inFlight) return inFlight;
+    inFlight = Promise.resolve().then(exchange);
+    return inFlight;
   }
 
   const check = () => { if (!document.hidden) void sync(); };
@@ -152,7 +177,12 @@ export function connect({ changed, status }) {
   window.addEventListener('pageshow', check);
   document.addEventListener('visibilitychange', check);
   window.addEventListener('focus', check);
-  setInterval(check, 20000);
+  const poll = setInterval(check, 20000);
+  window.addEventListener('beforeunload', (event) => {
+    if (stopped || !pending || localOK) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
 
   return {
     start() {
@@ -172,11 +202,35 @@ export function connect({ changed, status }) {
     conflict() { return conflict; },
     resolve(preferLocal) {
       if (!conflict) return;
-      applySaved(conflict.remote, preferLocal);
+      const problem = conflict;
+      const local = current.draft;
       conflict = null;
+      try {
+        if (!problem.wholeCopy) applySaved(problem.remote, preferLocal);
+        else {
+          const { revision, state } = problem.remote;
+          current = { revision, base: state, draft: state };
+          pending = false;
+          if (preferLocal) setDraft(local);
+          else confirm(revision, state);
+        }
+      } catch (error) {
+        conflict = problem;
+        throw error;
+      }
       changed(current.draft);
       void sync();
     },
-    backups() { return localDrafts().map(([, entry]) => entry); },
+    backups() { return localDrafts(prefix).map(([, entry]) => entry); },
+    pending() { return pending || Boolean(localDrafts(prefix).length); },
+    stop({ eraseDrafts = false } = {}) {
+      stopped = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      try {
+        localStorage.removeItem(cache);
+        if (eraseDrafts) for (const [draftKey] of localDrafts(prefix)) localStorage.removeItem(draftKey);
+      } catch { /* Site storage may be unavailable. */ }
+    },
   };
 }

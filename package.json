@@ -1,0 +1,23 @@
+{
+  "name": "12-week-tracker",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test",
+    "build": "node tools/build-pages.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drdonelson/12-week-tracker.git"
+  },
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/drdonelson/12-week-tracker/issues"
+  },
+  "homepage": "https://github.com/drdonelson/12-week-tracker#readme",
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

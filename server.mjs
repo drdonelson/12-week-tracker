@@ -21,10 +21,11 @@ const digest = (value) => createHash('sha256').update(value).digest();
 const expectedAuth = digest('Basic ' + Buffer.from(username + ':' + password).toString('base64'));
 const files = new Map([
   ['/', ['index.html', 'text/html']], ['/index.html', ['index.html', 'text/html']],
-  ['/legacy.html', ['legacy.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/icon.png', ['icon.png', 'image/png']], ['/legacy.html', ['legacy.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
   ['/workspace.css', ['workspace.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']],
   ['/tracker.mjs', ['tracker.mjs', 'text/javascript']], ['/model.mjs', ['model.mjs', 'text/javascript']],
-  ['/sync.mjs', ['sync.mjs', 'text/javascript']], ['/vault.mjs', ['vault.mjs', 'text/javascript']],
+  ['/migration.mjs', ['migration.mjs', 'text/javascript']], ['/sync.mjs', ['sync.mjs', 'text/javascript']], ['/vault.mjs', ['vault.mjs', 'text/javascript']],
 ]);
 
 async function writeAtomically(path, value) {
