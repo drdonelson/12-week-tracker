@@ -47,6 +47,8 @@ The browser checks the cloud revision when refreshed, focused, reconnected and e
 2. Under **Settings → Pages → Build and deployment → Source**, select **GitHub Actions**. Merge the release to `main` and check the **Deploy Execution Tracker** workflow. Run it manually after changing variables. If using a custom hostname, configure it in Pages and enable HTTPS after DNS verifies.
 3. In a fresh browser profile, verify the signin screen and guest tracker, confirm `private/strategic-plan.json` and `private/state.json` return 404, and confirm the sign-in screen still offers invitation and recovery. Keep the same origin through the migration or export from the old origin before switching domains.
 
+For a guest-only rollout, set `TRACKER_GUEST_ONLY=true` and leave both Supabase variables empty. To activate cloud access, remove that flag, set both Supabase variables and rerun the workflow. The same Pages origin preserves access to the browser vault and checklist.
+
 [GitHub Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 ## Migrate existing records

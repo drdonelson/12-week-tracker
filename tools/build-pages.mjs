@@ -10,7 +10,11 @@ if (Boolean(url) !== Boolean(key) || (url && !(isLocal || isHosted)) ||
     (key && !/^sb_publishable_[\w-]+$/.test(key))) {
   throw Error('Set a Supabase project URL and a publishable key.');
 }
-if (process.env.CI && (!isHosted || !key)) throw Error('Hosted builds require both Supabase repository variables.');
+const guestOnly = process.env.TRACKER_GUEST_ONLY === 'true';
+if (guestOnly && url) throw Error('Guest-only builds require empty Supabase variables.');
+if (process.env.CI && !guestOnly && (!isHosted || !key)) {
+  throw Error('Set both Supabase repository variables or explicitly enable the guest-only release.');
+}
 
 const assets = ['index.html', 'legacy.html', 'styles.css', 'workspace.css', 'app.js', 'tracker.mjs',
   'model.mjs', 'vault.mjs', 'sync.mjs', 'cloud.mjs', 'auth-ui.mjs', 'migration.mjs', 'manifest.webmanifest', 'icon.png', '.nojekyll'];
