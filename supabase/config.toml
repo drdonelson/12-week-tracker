@@ -34,3 +34,6 @@ content_path = "./supabase/templates/recovery.html"
 
 [functions.delete-tracker-account]
 verify_jwt = false
+
+[functions.tracker-integration]
+verify_jwt = false

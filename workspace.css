@@ -40,7 +40,7 @@ small, .muted { color: var(--muted); }
 .brand { display: inline-flex; gap: 9px; align-items: center; color: var(--ink); text-decoration: none; font-weight: 720; }
 .brand svg { color: var(--green); flex: none; }
 #save-state { color: var(--muted); font-size: .78rem; }
-.workspace-nav { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); position: sticky; top: 0; z-index: 2; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); }
+.workspace-nav { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); position: sticky; top: 0; z-index: 2; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); }
 .workspace-nav a { display: grid; place-content: center; min-height: 44px; border-radius: 7px; text-decoration: none; font-weight: 650; color: var(--muted); font-size: .86rem; }
 .workspace-nav a[aria-current=page] { color: var(--green); background: var(--pale); }
 #workspace { padding-top: 23px; min-width: 0; }

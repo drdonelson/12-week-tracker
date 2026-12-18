@@ -1,6 +1,8 @@
 # Execution Tracker
 
-Execution Tracker keeps Today, Week, Plan, Projects and Records in place. Each invited account gets its own workspace. The guest vault and the original checklist can still run locally.
+Execution Tracker keeps Today, Week, Plan, Projects, Tasks and Records in one workspace. Each invited account gets its own workspace. The guest vault and the original checklist can still run locally.
+
+See [Strategic accountability and integration](docs/strategic-accountability.md) for the deployment audit, task transfers, external API and ChatGPT connection path.
 
 ## Architecture and privacy audit
 
