@@ -4,7 +4,7 @@ const headings = {
   verify: 'Verify your email',
 };
 
-export function renderAuth(main, client, { publicSignup = false } = {}) {
+export function renderAuth(main, client, { publicSignup = false, returnTo = './' } = {}) {
   let mode = 'signin';
   let busy = false;
   let email = '';
@@ -74,7 +74,7 @@ export function renderAuth(main, client, { publicSignup = false } = {}) {
           }
         }
         if (result.error) throw result.error;
-        location.replace('./');
+        location.replace(returnTo);
       } catch (error) {
         detail.textContent = error.message;
       } finally {

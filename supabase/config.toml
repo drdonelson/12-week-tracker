@@ -37,3 +37,6 @@ verify_jwt = false
 
 [functions.tracker-integration]
 verify_jwt = false
+
+[functions.tracker-mcp]
+verify_jwt = false

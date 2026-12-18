@@ -103,11 +103,9 @@ TRACKER_INTEGRATION_TIME_ZONE=America/Chicago
 TRACKER_INTEGRATION_CREDENTIALS=[{"name":"assistant-read","owner":"OWNER_UUID","sha256":"FULL_TOKEN_SHA256_HEX","expiresAt":"2027-01-18T00:00:00Z","scopes":["read"]}]
 ```
 
-### Connect ChatGPT when an MCP bridge is available
+### Connect ChatGPT
 
-Use a private, OAuth-authenticated MCP server as a thin adapter to this API. Map the OAuth subject to the intended tracker account on the server. Keep the tracker bearer credential behind the adapter. Publish OAuth discovery and protected-resource metadata and verify access token signature, issuer, audience, expiry and tool-level scopes on every request. Expose priorities, task search, weekly score, history and preview first. Add a consequential apply tool only with an owner approval flow that binds the approval to the exact preview. A public HTTPS MCP endpoint or supported Secure MCP Tunnel is required. ChatGPT does not accept this tracker's raw bearer credential as custom MCP authentication. [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth)
-
-On ChatGPT web, in a workspace that supports full custom MCP, go to **Plugins → + → Add custom MCP server**. Enter the bridge's HTTPS MCP URL or select its tunnel, select OAuth, authorize your tracker identity and review the discovered tools. Test read and preview tools before enabling writes. Once the workspace approves the connection, select the plugin in a chat and verify that it can retrieve the intended priorities and score. Custom MCP access depends on plan and workspace permissions. OpenAI's current Help Center lists Business and Enterprise/Edu for full custom MCP and the standard custom GPT retirement date has passed. [Connect a custom MCP server](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) · [Custom GPT retirement](https://help.openai.com/en/articles/20001519-custom-gpt-retirement-and-migration-faq)
+The production tracker offers a read-only OAuth MCP bridge. Review and apply proposed task changes in the tracker. [ChatGPT setup and revocation instructions](chatgpt-connection.md)
 
 ### Hallmark OS
 
@@ -118,7 +116,7 @@ The optional adapter makes a server-side GET to one configured HTTPS summary end
 - Run `npm test` and `npm run build`. The tests cover historical score preservation, unscored isolation, version checks, explicit completion, dependency validation, atomic batches, replay, owner scopes and the aggregate-only Hallmark adapter.
 - A local browser smoke test exercised task creation, export, preview, apply, replay, completion and reload. A local HTTP smoke test exercised the Edge entrypoint with PostgREST and PostgreSQL. SQL checks covered anonymous access, owner isolation and failed stale writes.
 - The transfer workflow is available in the built tracker for guest, cloud and older Node installations. The external API targets cloud workspaces.
-- The audit did not confirm a Hallmark OS summary endpoint or credentials. Its adapter remains opt-in. The OAuth MCP bridge and ChatGPT workspace connection are pending. Use the file transfer until they are available.
+- The audit did not confirm a Hallmark OS summary endpoint or credentials. Its adapter remains opt-in. The OAuth MCP bridge provides read-only access. Apply proposed writes through the file transfer workflow.
 - Existing quick captures, work sessions, strategic plan records and lag measures retain their own workflows. The task API handles strategic task records and dated scored occurrences. It does not provision accounts or edit recurrence templates or plan structure.
 - The production rollout requires deployment of the migration and Edge Function and issuance of a scoped credential for the intended tracker account. The production data and configuration were not modified as part of this implementation.
 - Before creating strategic tasks after rollout, let open tracker tabs finish syncing, then close and reopen them so the service worker activates the updated app. Older app builds predate the strategic task record type.
