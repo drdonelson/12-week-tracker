@@ -1,10 +1,11 @@
-import { MAPS, TARGET, DAY_NAMES, addDays, allScores, blocksOn, capacityOn, carryForward, createState, cycleFor,
-  cycleGoals, dateKey, endOfWeek, equal, forecast, id, inRange, isDate, isProtectedDay, list, materialize,
+import { MAPS, TARGET, DAY_NAMES, TASK_STATUSES, addDays, allScores, blocksOn, capacityOn, carryForward, createState, cycleFor,
+  cycleGoals, dateKey, endOfWeek, equal, forecast, id, inRange, isDate, isProtectedDay, isTask, list, materialize,
   occurrencesBetween, priorityRank, reschedule, score, updateOccurrence, validateState, weekDays, weekNumber, weekStart
 } from './model.mjs';
 import { connect } from './sync.mjs';
 import { connectBrowser, readExistingVault, vaultExists } from './vault.mjs';
 import { LEGACY_KEYS, legacyArchive, mergeImport } from './migration.mjs';
+import { CHANGE_FORMAT, applyTaskChanges, currentPriorities, taskExport, taskHistory, taskVersion } from './supabase/functions/_shared/task-transfer.mjs';
 
 const main = document.querySelector('#workspace');
 const cloudAvailable = document.body.dataset.persistence === 'cloud';
@@ -19,10 +20,11 @@ const notice = document.querySelector('#notice');
 const dialog = document.querySelector('#editor');
 const editor = document.querySelector('#editor-content');
 const status = document.querySelector('#save-state');
-const SECTIONS = { today: todayView, week: weekView, plan: planView, projects: projectsView, records: recordsView };
+const SECTIONS = { today: todayView, week: weekView, plan: planView, projects: projectsView, tasks: tasksView, records: recordsView };
 const PRIORITIES = { must: 'Must finish', should: 'Should finish', defer: 'Defer' };
 const FREQ = { once: 'One time', daily: 'Daily', weekly: 'Weekly / multiple times per week', biweekly: 'Every other week', monthly: 'Monthly', custom: 'Custom dates' };
-const STATUSES = { pending: 'Open', done: 'Completed', delegated: 'Delegated', deferred: 'Deferred', exception: 'Exception', rescheduled: 'Rescheduled', carry: 'Carried forward' };
+const STATUSES = { pending: 'Not started', done: 'Complete', in_progress: 'In progress', waiting: 'Waiting on others',
+  blocked: 'Blocked', delegated: 'Delegated', deferred: 'Deferred', exception: 'Exception', rescheduled: 'Rescheduled', carry: 'Carried forward' };
 const QUESTIONS = [
   ['accomplished', 'What did I accomplish?'], ['missed', 'What did I fail to execute?'], ['friction', 'What created friction?'],
   ['delegate', 'What can I delegate?'], ['stop', 'What should I stop doing?'], ['priorities', 'What are next week’s three priorities?'],
@@ -43,7 +45,8 @@ const linkTo = (href, label) => `<a class="button" href="${esc(href)}">${esc(lab
 const simpleOptions = (value) => Object.entries(value);
 const selectRecords = (records) => records.map((record) => [record.id, record.title]);
 const partial = (cycle, start) => cycle.start > start || cycle.end < addDays(start, 6);
-const countable = (row) => ['pending', 'done'].includes(row.status);
+const openTactic = (row) => ['pending', 'in_progress', 'waiting', 'blocked'].includes(row.status);
+const countable = (row) => openTactic(row) || row.status === 'done';
 const minutes = (value) => {
   const total = Number(value) || 0;
   const hours = Math.floor(total / 60);
@@ -231,11 +234,11 @@ function trace(row) {
 
 function tacticRow(row, showDate = false) {
   const info = [showDate ? fmt(row.date) : '', row.minutes ? minutes(row.minutes) : '', row.priority === 'must' ? PRIORITIES.must : '',
-    row.provisional ? 'Provisional' : '', countable(row) ? '' : STATUSES[row.status],
+    row.provisional ? 'Provisional' : '', ['pending', 'done'].includes(row.status) ? '' : STATUSES[row.status],
     row.owner && row.owner !== 'Me' ? row.owner : '', row.retainMiss ? 'Original miss retained' : '',
     row.completedOn > row.date ? 'Completed after due date' : ''].filter(Boolean).join(' · ');
   const title = `<strong class="${row.status === 'done' ? 'done-title' : ''}">${esc(row.title)}</strong>`;
-  const unavailable = row.status === 'pending' && row.date >= currentDate && isProtectedDay(state, row.date);
+  const unavailable = openTactic(row) && row.date >= currentDate && isProtectedDay(state, row.date);
   return `<div class="row"><div>${countable(row)
     ? `<label class="check"><input type="checkbox" data-toggle="tactic" data-key="${esc(row.id)}" data-focus-key="${esc(row.id)}"${attr('checked', row.status === 'done')}${attr('disabled', unavailable)}><span>${title}</span></label>`
     : title}${info ? '<p class="minutes">' + esc(info) + '</p>' : ''}
@@ -263,11 +266,12 @@ function milestoneRows(project) {
 }
 
 function milestoneDone(tactic) {
+  if (isTask(tactic)) return tactic.status === 'complete';
   return list(state.occurrences).some((row) => row.tacticId === tactic.id && row.status === 'done');
 }
 
 function projectFocus(project) {
-  const open = milestoneRows(project).filter((tactic) => !milestoneDone(tactic) && !tactic.stop);
+  const open = milestoneRows(project).filter((tactic) => !milestoneDone(tactic) && !tactic.stop && tactic.status !== 'deferred');
   const allSessions = list(state.sessions);
   const active = open.find((tactic) => allSessions.some((session) => session.tacticId === tactic.id && session.done)) ?? open[0];
   const sessions = allSessions.filter((item) => item.tacticId === active?.id);
@@ -290,8 +294,9 @@ function todayView() {
   const cycle = cycleFor(state, date);
   const due = occurrencesBetween(state, date, date);
   const work = list(state.sessions).filter((session) => session.date === date);
-  const auto = [...due].filter((row) => row.status === 'pending').sort((a, b) => priorityRank(a) - priorityRank(b)).map((row) => row.title);
-  const priorities = day.priorities?.filter(Boolean).length ? day.priorities.filter(Boolean) : auto.slice(0, 3);
+  const { priorities } = currentPriorities(state, date);
+  const tasks = list(state.tactics).filter((row) => isTask(row) && row.dueDate && row.dueDate <= date
+    && (row.status !== 'complete' || row.dueDate === date)).sort((a, b) => priorityRank(a) - priorityRank(b));
   const priorityBody = priorities.length ? '<ol class="priority-list">' + priorities.map((item) => '<li>' + esc(item) + '</li>').join('') + '</ol>' : empty('Set up to three priorities for this day.');
   const habits = list(state.habits).filter((habit) => !habit.retired).map((habit) => `<div class="row">
     <label class="check"><input type="checkbox" data-toggle="habit" data-key="${esc(habit.id)}" data-focus-key="${esc(habit.id)}" ${attr('checked', day.habits?.[habit.id])}>
@@ -310,6 +315,7 @@ function todayView() {
       <input id="capture" name="capture" maxlength="180" required placeholder="What came up?"><button class="primary">Add</button></form>${inbox}`)}
     </div><div>
     ${panel('Daily habits', habits || empty('Add habits from Records.'), '<span class="minutes">Unscored</span>')}
+    ${panel('Strategic tasks due', tasks.map(taskRow).join('') || empty('No strategic tasks due.'), lineButton('Add task', 'task'))}
     ${panel('Project next actions', projectNext(cycle))}
     <section class="panel"><details data-open="reflection"><summary>Short reflection</summary>${paragraphs(day.reflection)}
     ${lineButton(day.reflection ? 'Edit reflection' : 'Add reflection', 'reflection')}</details></section>
@@ -334,8 +340,13 @@ function weekView() {
   });
   const followUps = list(state.occurrences).filter((row) => row.followUp && row.followUp <= end && !row.followedUp
     && (row.status === 'delegated' || (row.external && !['received', 'closed'].includes(row.externalStatus))));
-  const deadlines = occurrencesBetween(state, start, addDays(end, 7)).filter((row) =>
-    row.status === 'pending' && ['once', 'custom'].includes(state.tactics[row.tacticId]?.frequency)).slice(0, 8);
+  const deadlineEnd = addDays(end, 7);
+  const deadlines = [
+    ...occurrencesBetween(state, start, deadlineEnd).filter((row) =>
+      openTactic(row) && ['once', 'custom'].includes(state.tactics[row.tacticId]?.frequency)),
+    ...list(state.tactics).filter((task) => isTask(task) && !['complete', 'deferred'].includes(task.status)
+      && inRange(task.dueDate, start, deadlineEnd)),
+  ].sort((a, b) => (a.dueDate ?? a.date).localeCompare(b.dueDate ?? b.date) || priorityRank(a) - priorityRank(b)).slice(0, 8);
   const review = state.weeklyReviews[start];
   const prior = state.weeklyReviews[addDays(start, -7)]?.priorities;
   const title = active.map((cycle) => cycle.title + ' · Week ' + weekNumber(cycle, start) + (partial(cycle, start) ? ' (partial)' : '')).join(' / ');
@@ -362,7 +373,7 @@ function weekView() {
     </div><div>
     ${panel('Cycle goals', active.length ? active.map(goalRows).join('') : goalRows(null),
       active.length ? lineButton('Add goal', 'new-goal', active[0].id) : '')}
-    ${panel('Upcoming deadlines', deadlines.length ? deadlines.map((row) => tacticRow(row, true)).join('') : empty('No near-term milestones.'))}
+    ${panel('Upcoming deadlines', deadlines.length ? deadlines.map((row) => isTask(row) ? taskRow(row) : tacticRow(row, true)).join('') : empty('No near-term milestones.'))}
     ${panel('Delegated follow-ups', followUps.length ? followUps.map((row) => `<div class="row"><div><strong>${esc(row.title)}</strong>
       <p class="minutes">${esc(row.externalOwner || row.owner || 'Unassigned')} · ${fmt(row.followUp)}</p></div>${lineButton('Follow up', 'occurrence', row.id)}</div>`).join('')
       : empty('No delegated follow-ups due.'))}
@@ -384,7 +395,8 @@ function planView() {
   const cycles = list(state.cycles).sort((a, b) => a.start.localeCompare(b.start));
   const cycleCard = (cycle) => {
     const goals = cycleGoals(state, cycle.id);
-    const milestones = list(state.tactics).filter((tactic) => goals.some((goal) => goal.id === tactic.goalId) && tactic.frequency === 'once' && tactic.measure === 'lead');
+    const milestones = list(state.tactics).filter((tactic) => goals.some((goal) => goal.id === tactic.goalId)
+      && (isTask(tactic) ? tactic.kind === 'milestone' : tactic.frequency === 'once' && tactic.measure === 'lead'));
     const done = milestones.filter(milestoneDone).length;
     const review = state.cycleReviews[cycle.id];
     return `<details data-open="cycle-${esc(cycle.id)}"${attr('open', cycle.id === current?.id)}>
@@ -431,6 +443,7 @@ function externalLink(value, title) {
 }
 
 function templateCard(tactic, allOccurrences) {
+  if (isTask(tactic)) return taskRow(tactic);
   const sessions = list(state.sessions).filter((session) => session.tacticId === tactic.id);
   const occurrences = allOccurrences.get(tactic.id) ?? [];
   const completed = occurrences.filter((row) => row.status === 'done').length;
@@ -478,7 +491,8 @@ function projectsView() {
             ${project.criteria ? '<p><strong>Completion</strong> · ' + esc(project.criteria) + '</p>' : ''}
             ${project.dependencies ? '<p><strong>Dependencies</strong> · ' + esc(project.dependencies) + '</p>' : ''}
             ${paragraphs(project.notes)}${externalLink(project.link, 'Open related document')}
-            <div class="flex gap">${lineButton('Edit project', 'project', project.id)}${lineButton('Add milestone', 'new-milestone', project.id)}</div>
+            <div class="flex gap">${lineButton('Edit project', 'project', project.id)}${lineButton('Add milestone', 'new-milestone', project.id)}
+            ${lineButton('Add scored tactic', 'project-tactic', project.id)}</div>
             <div class="inset">${milestones.map((tactic) => templateCard(tactic, allOccurrences)).join('') || empty('No milestones yet.')}</div></details>`;
         }).join('') + withoutProject.map((tactic) => templateCard(tactic, allOccurrences)).join(''), lineButton('Edit goal', 'goal', goal.id));
     }).join('')
@@ -502,6 +516,106 @@ function legacyRows() {
     } catch { /* The exact source is retained in the backup, even when it cannot be rendered. */ }
   }
   return [...rows.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function taskRow(task) {
+  const detail = [TASK_STATUSES[task.status], task.kind === 'milestone' ? 'Milestone' : '', task.dueDate && fmt(task.dueDate, true),
+    task.workstream, task.owner, task.priority === 'must' && PRIORITIES.must].filter(Boolean).join(' · ');
+  return `<div class="row"><div><strong class="${task.status === 'complete' ? 'done-title' : ''}">${esc(task.title)}</strong>
+    <p class="minutes">${esc(detail)}</p></div>${lineButton('Details', 'task', task.id)}</div>`;
+}
+
+function tasksView() {
+  const tasks = list(state.tactics).filter(isTask).sort((a, b) => priorityRank(a) - priorityRank(b)
+    || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.title.localeCompare(b.title));
+  const open = tasks.filter((task) => task.status !== 'complete');
+  return pageHead('Tasks', 'Strategic commitments and milestones', lineButton('Add task', 'task'))
+    + panel('Outstanding', open.map(taskRow).join('') || empty('No outstanding strategic tasks.'))
+    + panel('Completed', tasks.filter((task) => task.status === 'complete').map(taskRow).join('') || empty('No completed strategic tasks.'))
+    + panel('Task transfer', '<div class="flex gap">' + lineButton('Export task snapshot', 'task-export')
+      + lineButton('Preview task updates', 'task-import') + '</div>');
+}
+
+const taskDocument = (...operations) => ({ format: CHANGE_FORMAT, version: 1, operations });
+const taskContext = (source) => ({ at: new Date().toISOString(), today: currentDate, source, actor: user?.id ?? 'local-owner' });
+
+function saveTaskDocument(document, source) {
+  refreshDate();
+  commit((data) => {
+    const result = applyTaskChanges(data, document, taskContext(source));
+    data.tactics = result.state.tactics;
+    data.occurrences = result.state.occurrences;
+  });
+}
+
+function taskEditor(key, projectId = '') {
+  const old = key ? state.tactics[key] : null;
+  if (key && !isTask(old)) throw Error('This task is unavailable.');
+  const project = state.projects[projectId];
+  const record = old ? { ...old, dependencyList: old.dependencies.join(', ') } : {
+    kind: project ? 'milestone' : 'task', goalId: project?.goalId ?? '', projectId, owner: 'Me', priority: 'should',
+    status: 'not_started',
+  };
+  const history = old ? taskHistory(old) : [];
+  const details = old ? '<p class="minutes">' + esc(old.id + (old.completedAt ? ' · Completed ' + new Date(old.completedAt).toLocaleString() : '')) + '</p>'
+    + (history.length ? '<details><summary>Change history</summary><ul>' + [...history].reverse().map((event) => '<li>' + esc([
+      new Date(event.at).toLocaleString(), event.source, event.action, event.operation?.reason,
+      Object.keys(event.changes ?? {}).join(', '),
+    ].filter(Boolean).join(' · ')) + '</li>').join('') + '</ul></details>' : '') : '';
+  const goalOptions = list(state.goals).map((goal) => [goal.id, goal.title + ' · ' + state.cycles[goal.cycleId].title]);
+  openEditor(old ? old.title : 'New strategic task', record, [
+    requiredTitle, choice('kind', 'Type', [['task', 'Task'], ['milestone', 'Milestone']]),
+    choice('status', 'Status', simpleOptions(TASK_STATUSES).filter(([status]) => status !== 'complete' || old?.status === 'complete')),
+    choice('goalId', 'Cycle goal', [['', 'None'], ...goalOptions]),
+    choice('objectiveId', 'Annual objective', fromList(list(state.objectives))),
+    choice('projectId', 'Project', fromList(list(state.projects))),
+    field('workstream', 'Workstream'), field('owner', 'Owner'),
+    choice('priority', 'Priority', simpleOptions(PRIORITIES)), dateField('dueDate', 'Due date'),
+    minutesField('minutes', 'Estimated minutes'), textarea('criteria', 'Completion criteria'),
+    textarea('blocker', 'Blocker'), notesField, field('external', 'External source reference'),
+    field('dependencyList', 'Task IDs this depends on', 'text', { hint: 'Separate task IDs with commas. Find each ID in its detail view.' }),
+  ], (values) => {
+    const { dependencyList, ...fields } = values;
+    fields.dependencies = dependencyList.split(/[\s,]+/).filter(Boolean);
+    fields.minutes ||= 0;
+    if (fields.status === 'complete') delete fields.status;
+    if (old && Object.keys(fields).every((name) => equal(fields[name], old[name]))) return;
+    const operation = { operationId: id(), action: old ? 'update' : 'create', taskId: key || id(), fields };
+    if (old) operation.expectedVersion = taskVersion(old);
+    saveTaskDocument(taskDocument(operation), 'browser');
+  }, { details, actions: old && old.status !== 'complete' ? lineButton('Record completion', 'task-complete', old.id) : '' });
+}
+
+function completeTask(key) {
+  const old = state.tactics[key];
+  if (!isTask(old) || old.status === 'complete') throw Error('This task is unavailable for completion.');
+  openEditor('Complete ' + old.title, {}, [field('reason', 'Completion evidence', 'textarea', { required: true, maxlength: 1000 })], ({ reason }) => {
+    saveTaskDocument(taskDocument({ operationId: id(), expectedVersion: taskVersion(old), taskId: key, action: 'complete', reason }), 'browser');
+  }, { details: paragraphs(old.criteria), save: 'Confirm completion' });
+}
+
+async function previewTaskFile(file) {
+  if (file.size > 128 * 1024) throw Error('Task update files may contain up to 128 KB.');
+  const document = JSON.parse(await file.text());
+  const preview = applyTaskChanges(state, document, taskContext('import'));
+  const operationByTask = new Map(document.operations.map((operation) => [operation.taskId, operation]));
+  const details = '<ul>' + preview.items.map(({ action, replayed, before, after }) => {
+    const operation = operationByTask.get(after.id);
+    const diff = replayed ? 'Already applied' : Object.keys(after).filter((name) => !['version', 'id', 'completedAt', 'completedOn'].includes(name)
+      && !equal(before?.[name], after[name]) && (before || after[name])).map((name) => {
+      const from = before?.[name];
+      const label = ({ dueDate: 'Due date', goalId: 'Cycle goal', objectiveId: 'Annual objective', projectId: 'Project',
+        completedAt: 'Completed at', external: 'External reference', minutes: 'Estimated minutes' })[name] ?? name;
+      const value = (item) => name === 'status' ? TASK_STATUSES[item] ?? item : Array.isArray(item) ? item.join(', ') : item;
+      if (name === 'notes' && operation.note && !Object.hasOwn(operation.fields ?? {}, 'notes')) return 'Append note: ' + operation.note;
+      return label + ': ' + (before ? (value(from) || '—') + ' → ' : '') + (value(after[name]) || '—');
+    }).join('\n');
+    return '<li><strong>' + esc(after.title + ' · ' + action + (after.scored ? ' · scored tactic' : '')) + '</strong>'
+      + paragraphs([diff, !replayed && operation.reason].filter(Boolean).join('\n')) + '</li>';
+  }).join('') + '</ul>';
+  openEditor('Review task updates', {}, [], () => {
+    if (preview.changed) saveTaskDocument(document, 'import');
+  }, { details, save: preview.changed ? 'Apply ' + preview.changed + (preview.changed === 1 ? ' change' : ' changes') : 'Done' });
 }
 
 function recordsView() {
@@ -653,6 +767,7 @@ function occurrenceEditor(key) {
   const fields = [
     choice('status', 'Status', options), field('owner', 'Owner'), choice('priority', 'Priority', simpleOptions(PRIORITIES)),
     minutesField('minutes', 'Estimated minutes'), minutesField('actual', 'Actual minutes'), field('next', 'Next action'),
+    textarea('blocker', 'Blocker'),
     textarea('criteria', 'Personal completion criteria'), notesField, textarea('outcomeNotes', 'External outcome or update'),
     choice('externalStatus', 'External outcome status', [['', 'Unspecified'], ['waiting', 'Waiting'], ['received', 'Received'], ['closed', 'Closed']]),
     field('externalOwner', 'External owner'), field('reason', 'Reason for changing the commitment'), dateField('followUp', 'Follow-up date'),
@@ -662,6 +777,8 @@ function occurrenceEditor(key) {
   openEditor('Tactic details', row, fields, (values) => {
     const { destination, newGoal, ...changes } = values;
     commit((data) => {
+      const live = rowById(key);
+      if (!live || taskVersion(live) !== taskVersion(row)) throw Error('This occurrence changed. Reopen its details.');
       if (changes.status === 'done' && row.date >= currentDate && isProtectedDay(data, row.date)) throw Error('Choose an available date for this commitment.');
       if (changes.status === 'rescheduled' && !final) {
         if (destination && isProtectedDay(data, destination)) throw Error('Choose a date that is not protected.');
@@ -670,6 +787,7 @@ function occurrenceEditor(key) {
         if (destination && isProtectedDay(data, destination)) throw Error('Choose a date that is not protected.');
         carryForward(data, row, newGoal, destination, changes.reason, currentDate);
       } else {
+        if (changes.status === 'blocked' && !changes.blocker) throw Error('Enter a blocker.');
         changes.retainMiss = changes.status === row.status ? Boolean(row.retainMiss)
           : ['delegated', 'deferred'].includes(changes.status) && row.date < currentDate;
         updateOccurrence(data, row, changes, currentDate);
@@ -682,6 +800,7 @@ function occurrenceEditor(key) {
     const hasFollowUp = value === 'delegated' || Boolean(row.external);
     for (const name of ['followUp', 'outcomeNotes', 'externalStatus', 'externalOwner']) formRowVisibility(form, name, hasFollowUp);
     formRowVisibility(form, 'reason', !['pending', 'done'].includes(value));
+    formRowVisibility(form, 'blocker', value === 'blocked');
     const follow = form.elements.followedUp.closest('label');
     if (follow) follow.hidden = !hasFollowUp;
   }, actions: template ? lineButton('Edit recurring plan', 'tactic', template.id) : '' });
@@ -752,7 +871,7 @@ function tacticEditor(key, { goalId = '', projectId = '', inboxId = '' } = {}) {
     choice('priority', 'Priority', simpleOptions(PRIORITIES)), minutesField('minutes', 'Estimated minutes per occurrence'),
     field('owner', 'Owner'), field('next', 'Specific next action'), textarea('criteria', 'Personal completion criteria'),
     field('external', 'External outcome tracked separately'), checkbox('provisional', 'Provisional until agreed'),
-    choice('dependencyId', 'Dependency', fromList(list(state.tactics).filter((item) => item.id !== key))),
+    choice('dependencyId', 'Dependency', fromList(list(state.tactics).filter((item) => item.id !== key && !isTask(item)))),
     field('link', 'External document or app link', 'url'), notesField,
     checkbox('retire', 'Stop future occurrences after this week'),
   ];
@@ -798,6 +917,7 @@ function tacticEditor(key, { goalId = '', projectId = '', inboxId = '' } = {}) {
     data.effective = hasHistory ? (changedSchedule || (old.stop && !retire) ? nextWeek : old.effective)
       : old?.effective ?? (currentDate < cycle.start ? cycle.start : currentDate);
     data.stop = retire ? old?.stop || nextWeek : '';
+    data.planVersion = id();
     commit((next) => {
       next.tactics[keyToSave] = { ...old, ...data, id: keyToSave };
       if (captured) next.days[day].inbox[inboxId] = { ...captured, done: true, tacticId: keyToSave };
@@ -1134,7 +1254,12 @@ const actions = {
   'new-project'(key) { projectEditor('', key); },
   tactic: tacticEditor,
   'new-tactic'(key) { tacticEditor('', { goalId: key }); },
-  'new-milestone'(key) { tacticEditor('', { projectId: key }); },
+  'new-milestone'(key) { taskEditor('', key); },
+  'project-tactic'(key) { tacticEditor('', { projectId: key }); },
+  task: taskEditor,
+  'task-complete': completeTask,
+  'task-export'() { downloadable('execution-tracker-tasks-' + currentDate + '.json', JSON.stringify(taskExport(state, currentDate), null, 2)); },
+  'task-import'() { document.querySelector('#task-import-file').click(); },
   promote(key) {
     const existing = dayOf(selectedDate).inbox?.[key]?.tacticId;
     if (existing) tacticEditor(existing);
@@ -1207,6 +1332,13 @@ document.querySelector('#import-file').addEventListener('change', async (event) 
   event.target.value = '';
   try { notice.innerHTML = '<p class="notice" role="status">' + esc(await importBackup(file)) + '</p>'; }
   catch (error) { displayError(error); }
+});
+
+document.querySelector('#task-import-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try { await previewTaskFile(file); } catch (error) { displayError(error); }
 });
 
 main.addEventListener('submit', (event) => {

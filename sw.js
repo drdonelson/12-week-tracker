@@ -2,7 +2,8 @@ const prefix = 'execution-tracker-shell-' + self.registration.scope + ':';
 const name = prefix + 'BUILD_VERSION';
 const files = ['./', './index.html', './legacy.html', './workspace.css', './styles.css', './app.js',
   './tracker.mjs', './model.mjs', './sync.mjs', './vault.mjs', './cloud.mjs', './auth-ui.mjs', './migration.mjs',
-  './supabase-client.mjs', './manifest.webmanifest', './icon.png'];
+  './supabase-client.mjs', './manifest.webmanifest', './icon.png',
+  './supabase/functions/_shared/model.mjs', './supabase/functions/_shared/task-transfer.mjs'];
 const shell = new Set(files.map((file) => new URL(file, self.registration.scope).href));
 
 self.addEventListener('install', (event) => event.waitUntil(caches.open(name).then((cache) => cache.addAll(files))));

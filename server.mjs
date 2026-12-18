@@ -25,6 +25,10 @@ const files = new Map([
   ['/icon.png', ['icon.png', 'image/png']], ['/legacy.html', ['legacy.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
   ['/workspace.css', ['workspace.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']],
   ['/tracker.mjs', ['tracker.mjs', 'text/javascript']], ['/model.mjs', ['model.mjs', 'text/javascript']],
+  ...['model.mjs', 'task-transfer.mjs'].map((file) => {
+    const asset = 'supabase/functions/_shared/' + file;
+    return ['/' + asset, [asset, 'text/javascript']];
+  }),
   ['/migration.mjs', ['migration.mjs', 'text/javascript']], ['/sync.mjs', ['sync.mjs', 'text/javascript']], ['/vault.mjs', ['vault.mjs', 'text/javascript']],
 ]);
 
