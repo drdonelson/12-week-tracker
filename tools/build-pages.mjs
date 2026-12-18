@@ -17,7 +17,7 @@ if (process.env.CI && !guestOnly && (!isHosted || !key)) {
 }
 
 const assets = ['index.html', 'legacy.html', 'styles.css', 'workspace.css', 'app.js', 'tracker.mjs',
-  'model.mjs', 'vault.mjs', 'sync.mjs', 'cloud.mjs', 'auth-ui.mjs', 'migration.mjs', 'manifest.webmanifest', 'icon.png', '.nojekyll',
+  'model.mjs', 'vault.mjs', 'sync.mjs', 'cloud.mjs', 'auth-ui.mjs', 'mcp-consent.mjs', 'migration.mjs', 'manifest.webmanifest', 'icon.png', '.nojekyll',
   'supabase/functions/_shared/model.mjs', 'supabase/functions/_shared/task-transfer.mjs'];
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/supabase/functions/_shared', { recursive: true });

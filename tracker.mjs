@@ -1206,7 +1206,25 @@ const actions = {
       if (result.error) throw result.error;
       user = result.data.user;
     }, { details: '<p>' + esc(user.email) + '</p><div class="flex gap">'
-      + lineButton('Sign out of this device', 'sign-out') + lineButton('Delete account…', 'delete-account') + '</div>' });
+      + lineButton('Connected apps', 'oauth-grants') + lineButton('Sign out of this device', 'sign-out')
+      + lineButton('Delete account…', 'delete-account') + '</div>' });
+  },
+  'oauth-grants'() {
+    void client.auth.oauth.listGrants().then(({ data, error }) => {
+      if (error) throw error;
+      const grants = data ?? [];
+      openEditor('Connected apps', {}, [], () => {}, { save: 'Done', details: grants.length
+        ? grants.map((grant) => '<div class="row"><strong>' + esc(grant.client.name || 'Connected app') + '</strong>'
+          + lineButton('Revoke access', 'oauth-revoke', grant.client.id) + '</div>').join('')
+        : empty('No connected apps.') });
+    }).catch(displayError);
+  },
+  'oauth-revoke'(key) {
+    openEditor('Revoke connected app access', {}, [], async () => {
+      const { error } = await client.auth.oauth.revokeGrant({ clientId: key });
+      if (error) throw error;
+      notice.innerHTML = '<p class="notice" role="status">App access was revoked.</p>';
+    }, { details: '<p>The app will have to request read access again.</p>', save: 'Confirm revocation' });
   },
   'sign-out'() { void signOut().catch(displayError); },
   'delete-account'() {
@@ -1397,6 +1415,7 @@ async function start() {
   }
   const [{ cloudClient, workspaceTransport }, { renderAuth }] = await Promise.all([import('./cloud.mjs'), import('./auth-ui.mjs')]);
   const { cloudUrl, cloudKey, publicSignup } = document.body.dataset;
+  const authorizationId = new URLSearchParams(location.search).get('authorization_id');
   client = cloudClient(cloudUrl, cloudKey);
   const { data } = await client.auth.getSession();
   user = data.session?.user;
@@ -1405,7 +1424,15 @@ async function start() {
     document.querySelector('.workspace-nav').hidden = true;
     status.textContent = 'Cloud workspace';
     showAuth = true;
-    renderAuth(main, client, { publicSignup: publicSignup === 'true' });
+    renderAuth(main, client, { publicSignup: !authorizationId && publicSignup === 'true',
+      returnTo: authorizationId ? './?authorization_id=' + encodeURIComponent(authorizationId) : './' });
+    return;
+  }
+  if (authorizationId) {
+    document.querySelector('.workspace-nav').hidden = true;
+    status.textContent = 'ChatGPT connection';
+    const { showMcpConsent } = await import('./mcp-consent.mjs');
+    await showMcpConsent(main, client, authorizationId);
     return;
   }
   document.querySelector('#account-button').hidden = false;
