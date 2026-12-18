@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chatGPTCallback } from '../mcp-consent.mjs';
+import { chatGPTCallback, chatGPTScopes } from '../mcp-consent.mjs';
 import { trackerAccess } from '../supabase/functions/tracker-mcp/access.mjs';
 
 test('MCP access requires the bound owner, OAuth client, resource and read scope', () => {
@@ -25,4 +25,11 @@ test('consent accepts the stable and connection-specific ChatGPT callbacks only'
     'https://x@chatgpt.com/connector/oauth/123', 'https://chatgpt.com/connector/oauth/123/other']) {
     assert.equal(chatGPTCallback(uri), false);
   }
+});
+
+test('consent accepts advertised identity scopes and rejects extra application privileges', () => {
+  assert.deepEqual(chatGPTScopes('openid'), []);
+  assert.deepEqual(chatGPTScopes('openid profile email phone offline_access'), ['Email address', 'Profile', 'Phone number']);
+  assert.equal(chatGPTScopes('openid tracker:write'), null);
+  assert.equal(chatGPTScopes('profile email'), null);
 });
