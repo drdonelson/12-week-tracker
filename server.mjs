@@ -24,6 +24,9 @@ const files = new Map([
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/icon.png', ['icon.png', 'image/png']], ['/legacy.html', ['legacy.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
   ['/workspace.css', ['workspace.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']],
+  ['/workout.mjs', ['workout.mjs', 'text/javascript']],
+  ['/workout-program.mjs', ['workout-program.mjs', 'text/javascript']],
+  ['/workout-diagrams.mjs', ['workout-diagrams.mjs', 'text/javascript']],
   ['/tracker.mjs', ['tracker.mjs', 'text/javascript']], ['/model.mjs', ['model.mjs', 'text/javascript']],
   ...['model.mjs', 'task-transfer.mjs'].map((file) => {
     const asset = 'supabase/functions/_shared/' + file;

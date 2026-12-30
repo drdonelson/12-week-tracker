@@ -7,6 +7,20 @@ import { connectBrowser, readExistingVault, vaultExists } from './vault.mjs';
 import { LEGACY_KEYS, legacyArchive, mergeImport } from './migration.mjs';
 import { CHANGE_FORMAT, applyTaskChanges, currentPriorities, taskExport, taskHistory, taskVersion } from './supabase/functions/_shared/task-transfer.mjs';
 
+import { workoutView, healthLine } from './workout.mjs';
+
+function workout() {
+  return workoutView({
+    state, date: selectedDate, today: currentDate, esc, root: main,
+    head: (title, subtitle) => pageHead(title, subtitle, dateBar(selectedDate, 1)),
+    save(apply, paint) {
+      if (sync.conflict()) throw Error('Resolve the sync conflict before editing.');
+      state = sync.edit(apply);
+      if (paint) render();
+    },
+    go(date) { selectedDate = date; render(); },
+  });
+}
 const main = document.querySelector('#workspace');
 const cloudAvailable = document.body.dataset.persistence === 'cloud';
 const cloudMode = cloudAvailable && new URLSearchParams(location.search).get('mode') !== 'guest';
@@ -20,7 +34,7 @@ const notice = document.querySelector('#notice');
 const dialog = document.querySelector('#editor');
 const editor = document.querySelector('#editor-content');
 const status = document.querySelector('#save-state');
-const SECTIONS = { today: todayView, week: weekView, plan: planView, projects: projectsView, tasks: tasksView, records: recordsView };
+const SECTIONS = { workout, today: todayView, week: weekView, plan: planView, projects: projectsView, tasks: tasksView, records: recordsView };
 const PRIORITIES = { must: 'Must finish', should: 'Should finish', defer: 'Defer' };
 const FREQ = { once: 'One time', daily: 'Daily', weekly: 'Weekly / multiple times per week', biweekly: 'Every other week', monthly: 'Monthly', custom: 'Custom dates' };
 const STATUSES = { pending: 'Not started', done: 'Complete', in_progress: 'In progress', waiting: 'Waiting on others',
@@ -163,6 +177,7 @@ function render() {
   }
   initialized = true;
   main.setAttribute('aria-busy', 'false');
+  main.onclick = main.oninput = null;
   main.innerHTML = SECTIONS[tab]();
   if (!conflict && !list(state.cycles).length && tab === 'today') {
     notice.innerHTML = `<section class="notice"><p>Start with a long-term vision, an annual objective and an execution cycle. Choose one to three goals and schedule measurable weekly tactics.</p>
@@ -307,6 +322,7 @@ function todayView() {
   const planned = sum(due.filter(countable), 'minutes') + sum(work, 'minutes');
   const blocked = isProtectedDay(state, date) ? '<p class="flag">This day is protected. Move any remaining commitments to an available day.</p>' : '';
   return pageHead(date === currentDate ? 'Today' : 'Daily check-in', fmt(date) + (cycle ? ' · ' + cycle.title : ''), dateBar(date, 1))
+    + healthLine(state, date)
     + `<div class="grid split"><div>
     ${panel('Top three priorities', priorityBody, lineButton('Edit', 'priorities'), 'tint')}
     ${panel('Scheduled tactics', blocked + (due.map((row) => tacticRow(row)).join('') || empty('No tactics scheduled.'))
@@ -351,6 +367,7 @@ function weekView() {
   const prior = state.weeklyReviews[addDays(start, -7)]?.priorities;
   const title = active.map((cycle) => cycle.title + ' · Week ' + weekNumber(cycle, start) + (partial(cycle, start) ? ' (partial)' : '')).join(' / ');
   return pageHead('Week', title || 'Review, recovery and planning', dateBar(selectedDate, 7))
+    + healthLine(state, selectedDate, true)
     + `<div class="tiles">
       <div><small>Execution · ${target}% target</small><strong class="${stats.percent >= target ? 'achieved' : ''}">${stats.percent === null ? '—' : stats.percent + '%'}</strong></div>
       <div><small>Completed / scheduled</small><strong>${stats.completed} / ${stats.scheduled}</strong>${stats.excluded ? '<small>' + stats.excluded + ' documented exclusions</small>' : ''}</div>
