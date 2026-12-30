@@ -1,8 +1,6 @@
 import { weekDays, weekNumber } from './model.mjs';
 
-// Paste a verified HTTPS link here, keyed by movement ID.
-// Example shape: id: {url, sourceName, thumbnailUrl} (local poster optional).
-const videos = {};
+import { demos } from './workout-media.mjs';
 // ID | name | joints | start cue | finish cue | alternative | rest seconds (strength)
 const catalog = `breath|90/90 breathing|ribs|Rest calves on a bench|Exhale slowly, let ribs settle|seated
 seated|Seated breathing reset|ribs|Sit tall with hands on lower ribs|Feel ribs narrow on the exhale|breath
@@ -62,7 +60,7 @@ export const exercises = Object.fromEntries(
       : ['bike', 'hard', 'easy', 'recumbent'].includes(id)
         ? 'conditioning'
         : 'mobility';
-    const video = videos[id];
+    const video = demos[id];
     return [
       id,
       {
@@ -74,14 +72,16 @@ export const exercises = Object.fromEntries(
         substitutions: sub ? [sub] : [],
         defaultRestSec: Number(rest || (category === 'conditioning' ? 0 : 20)),
         painNotes: 'Stop if painful.',
-        media: {
-          type: video ? 'video' : 'diagram',
-          url: '#diagram-' + id,
-          thumbnailUrl: '#diagram-' + id,
-          sourceName: 'Execution Tracker',
-          altText: name + ' — ' + a + '. ' + b,
-          ...video,
-        },
+        media: video
+          ? {
+              type: 'video',
+              url: 'https://www.youtube.com/watch?v=' + video[0] + (video[3] ? '&t=' + video[3] + 's' : ''),
+              thumbnailUrl: 'https://i.ytimg.com/vi/' + video[0] + '/hqdefault.jpg',
+              note: video[2],
+              sourceName: video[1],
+              altText: name + ' — ' + a + '. ' + b,
+            }
+          : null,
       },
     ];
   }),

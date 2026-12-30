@@ -26,7 +26,7 @@ const files = new Map([
   ['/workspace.css', ['workspace.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']],
   ['/workout.mjs', ['workout.mjs', 'text/javascript']],
   ['/workout-program.mjs', ['workout-program.mjs', 'text/javascript']],
-  ['/workout-diagrams.mjs', ['workout-diagrams.mjs', 'text/javascript']],
+  ['/workout-media.mjs', ['workout-media.mjs', 'text/javascript']],
   ['/tracker.mjs', ['tracker.mjs', 'text/javascript']], ['/model.mjs', ['model.mjs', 'text/javascript']],
   ...['model.mjs', 'task-transfer.mjs'].map((file) => {
     const asset = 'supabase/functions/_shared/' + file;
@@ -86,7 +86,7 @@ const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
-  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https://i.ytimg.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
   if (!timingSafeEqual(digest(request.headers.authorization ?? ''), expectedAuth)) {
     response.setHeader('WWW-Authenticate', 'Basic realm="Private Execution Tracker", charset="UTF-8"');
     return send(response, 401, { error: 'Sign in to your tracker.' });

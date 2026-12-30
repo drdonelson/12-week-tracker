@@ -16,7 +16,7 @@ if (process.env.CI && !guestOnly && (!isHosted || !key)) {
   throw Error('Set both Supabase repository variables or explicitly enable the guest-only release.');
 }
 
-const assets = ['index.html', 'legacy.html', 'styles.css', 'workspace.css', 'app.js', 'tracker.mjs', 'workout.mjs', 'workout-program.mjs', 'workout-diagrams.mjs',
+const assets = ['index.html', 'legacy.html', 'styles.css', 'workspace.css', 'app.js', 'tracker.mjs', 'workout.mjs', 'workout-program.mjs', 'workout-media.mjs',
   'model.mjs', 'vault.mjs', 'sync.mjs', 'cloud.mjs', 'auth-ui.mjs', 'mcp-consent.mjs', 'migration.mjs', 'manifest.webmanifest', 'icon.png', '.nojekyll',
   'supabase/functions/_shared/model.mjs', 'supabase/functions/_shared/task-transfer.mjs'];
 await rm('dist', { recursive: true, force: true });
@@ -31,7 +31,7 @@ await writeFile('dist/index.html', url
   : html);
 const worker = await readFile('sw.js', 'utf8');
 const contents = await Promise.all([...assets, 'supabase-client.mjs'].map((file) => readFile('dist/' + file)));
-const fingerprint = createHash('sha256');
+const fingerprint = createHash('sha256').update(worker);
 for (const bytes of contents) fingerprint.update(bytes);
 const version = fingerprint.digest('hex').slice(0, 16);
 await writeFile('dist/sw.js', worker.replace('BUILD_VERSION', version));
