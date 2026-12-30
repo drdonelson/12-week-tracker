@@ -40,7 +40,7 @@ small, .muted { color: var(--muted); }
 .brand { display: inline-flex; gap: 9px; align-items: center; color: var(--ink); text-decoration: none; font-weight: 720; }
 .brand svg { color: var(--green); flex: none; }
 #save-state { color: var(--muted); font-size: .78rem; }
-.workspace-nav { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); position: sticky; top: 0; z-index: 2; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); }
+.workspace-nav { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); position: sticky; top: 0; z-index: 2; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); }
 .workspace-nav a { display: grid; place-content: center; min-height: 44px; border-radius: 7px; text-decoration: none; font-weight: 650; color: var(--muted); font-size: .86rem; }
 .workspace-nav a[aria-current=page] { color: var(--green); background: var(--pale); }
 #workspace { padding-top: 23px; min-width: 0; }
@@ -108,4 +108,26 @@ th, td { text-align: left; padding: 7px; border-bottom: 1px solid var(--line); }
   .split { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
   .tiles { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .panel { padding: 17px; }
+}
+
+.gym-link { margin-bottom: 12px; }
+#gym { max-width: 700px; margin: auto; }
+#gym svg, #gym img, dialog svg { width: 100%; display: block; }
+#gym .check { display: flex; gap: 8px; cursor: pointer; min-height: 48px; align-items: center; }
+.gym-top { position: sticky; top: 56px; z-index: 1; }
+.gym-top progress { width: 100%; display: block; accent-color: var(--green); }
+.gym-time strong { color: var(--green); font: bold 1.7rem monospace; }
+.gym-info, .gym-two, .gym-week, .gym-set, .gym-bench { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; align-items: center; }
+.gym-info { grid-template-columns: 36% 1fr; font-size: .9rem; }
+.gym-info button { width: 100%; background: var(--pale); padding: 6px; }
+.gym-info small { font-size: .72rem; }
+.gym-set, .gym-bench { grid-template-columns: minmax(0,1fr) 23% 23%; font-size: .87rem; }
+.gym-set { border-top: 1px solid var(--line); padding: 6px; scroll-margin-top: 200px; }
+.gym-set.now { background: var(--pale); border-radius: 9px; }
+.gym-set button { grid-column: 1/-1; }
+#gym input { font-size: 1rem; }
+@media(max-width: 640px) {
+  .workspace-nav { display: flex; overflow-x: auto; }
+  .workspace-nav a { flex: none; padding-inline: 9px; }
+  #gym .gym-top { padding: 8px; font-size: .86rem; }
 }
