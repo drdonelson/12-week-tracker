@@ -11,7 +11,6 @@ import {
   weekly,
   adjustTimer,
 } from '../workout-program.mjs';
-import { diagram } from '../workout-diagrams.mjs';
 import { healthLine } from '../workout.mjs';
 
 const date = '2026-12-28';
@@ -23,10 +22,18 @@ const session = (sessionId = 'A', week = 1) => ({
   setLogs: {},
   moves: {},
 });
-test('every movement has a two-frame visual, cues and valid swaps', () => {
+test('each movement has cues, valid swaps and only approved media', () => {
   for (const e of Object.values(exercises)) {
     assert.ok(e.cues.length >= 2);
-    assert.match(diagram(e.id, e.media.altText), /START.*END/);
+    assert.ok(e.media, e.id);
+    {
+      assert.ok(e.media.sourceName);
+      assert.ok(e.media.altText);
+      assert.equal(
+        new URL(e.media.url).searchParams.get('v'),
+        new URL(e.media.thumbnailUrl).pathname.split('/')[2],
+      );
+    }
     for (const alt of e.substitutions) assert.ok(exercises[alt]);
   }
 });
@@ -110,4 +117,65 @@ test('partial adherence counts only after save and leaves work scores unchanged'
   assert.match(healthLine(state, date), /A 4%/);
   assert.equal(weekly(state.days, date).pct, 1);
   assert.deepEqual(allScores(state, date), scores);
+});
+
+import { workoutView, weightTrend } from '../workout.mjs';
+function render(state, day = date) {
+  const root = { querySelector: () => null };
+  let target = day;
+  const html = workoutView({
+    state,
+    date: day,
+    today: date,
+    root,
+    go: (d) => (target = d),
+    esc: (v) => String(v ?? ''),
+    save: (f) => f(state),
+  });
+  return {
+    html,
+    click: (gym) => {
+      root.onclick({ target: { closest: () => ({ dataset: { gym } }) } });
+      return target;
+    },
+  };
+}
+test('skip day and undo retain a draft, date navigation never creates future workouts', () => {
+  const s = createState(),
+    l = session();
+  s.days[date] = { id: date, workout: { logs: { A: l } } };
+  check(l, 0, 1000, 20);
+  const before = structuredClone(s);
+  assert.equal(render(s).click('date:2026-12-29'), '2026-12-29');
+  assert.doesNotMatch(render(s, '2026-12-29').html, /data-gym="open:B"/);
+  render(s, '2026-12-29').click('open:B');
+  assert.deepEqual(s, before);
+  render(s).click('skipday');
+  assert.match(render(s).html, /Skipped · Undo/);
+  assert.equal(weekly(s.days, date).pct, 0);
+  render(s).click('skipday');
+  assert.deepEqual(s.days[date].workout.logs.A, before.days[date].workout.logs.A);
+});
+test('one weekly prompt, separate historical averages and unchanged waist data', () => {
+  const s = createState();
+  s.days[date] = { id: date, workout: { weight: 170, waist: 30 } };
+  assert.doesNotMatch(render(s).html, /waist/i);
+  render(s).click('dismiss');
+  assert.equal(s.days[date].workout.weighIn.dismissed, true);
+  assert.doesNotMatch(render(s, '2027-01-03').html, /Skip this week/);
+  s.days[date].workout.weighIn = { value: '170.5' };
+  assert.deepEqual(weightTrend(s, date)[0], ['170.50', '170.0']);
+  assert.equal(s.days[date].workout.waist, 30);
+  assert.equal(weekly(s.days, date).pct, 0);
+});
+test('set rows have one picker and preserve timer deadlines across reloads', () => {
+  const s = createState(),
+    l = session();
+  check(l, 0, 1000, 90);
+  s.days[date] = { id: date, workout: { active: 'A', logs: { A: l } } };
+  const html = render(JSON.parse(JSON.stringify(s))).html;
+  assert.match(html, /data-end="91000"/);
+  assert.match(html, /data-gym="actual:0"/);
+  assert.doesNotMatch(html, /data-field="set:/);
+  assert.equal(l.setLogs[0].actual, undefined);
 });

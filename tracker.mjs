@@ -12,7 +12,6 @@ import { workoutView, healthLine } from './workout.mjs';
 function workout() {
   return workoutView({
     state, date: selectedDate, today: currentDate, esc, root: main,
-    head: (title, subtitle) => pageHead(title, subtitle, dateBar(selectedDate, 1)),
     save(apply, paint) {
       if (sync.conflict()) throw Error('Resolve the sync conflict before editing.');
       state = sync.edit(apply);
@@ -139,6 +138,7 @@ function commit(apply) {
 
 function setTab() {
   tab = location.hash.slice(1);
+  if (tab === 'workout') { refreshDate(); selectedDate = currentDate; }
   if (!Object.hasOwn(SECTIONS, tab)) tab = 'today';
   render();
 }
@@ -1423,6 +1423,14 @@ tab = Object.hasOwn(SECTIONS, location.hash.slice(1)) ? location.hash.slice(1) :
 async function start() {
   if (document.body.hasAttribute('data-built')) {
     const base = new URL('./', location.href);
+    if (navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        const refresh = document.createElement('button');
+        refresh.textContent = 'Update ready · reload after saving';
+        refresh.onclick = () => location.reload();
+        status.after(refresh);
+      }, { once: true });
+    }
     navigator.serviceWorker?.register(new URL('sw.js', base)).catch(() => {});
   }
   if (!cloudMode) {

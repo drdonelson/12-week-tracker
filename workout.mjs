@@ -9,7 +9,6 @@ import {
   phase,
   adjustTimer,
 } from './workout-program.mjs';
-import { diagram } from './workout-diagrams.mjs';
 
 const metrics = [
   'Morning heel /10',
@@ -28,8 +27,8 @@ const metrics = [
   'Calf raises L',
   'Calf raises R',
   '10 stands (s)',
-  'Mean weight (lb)',
-  'Waist (in)',
+  null,
+  null, // Preserve historical benchmark indexes.
   'Bike watts',
   'Bike HR',
   'Bike RPE',
@@ -58,14 +57,18 @@ export function healthLine(state, date, week = false) {
     '</a>'
   );
 }
-function averages(state, start) {
-  return Array.from({ length: 8 }, (_, i) => weekDays(addDays(start, 7 * i)).map((d) => daily(state, d))).map(
-    (days) =>
-      ['weight', 'waist'].map((k) => {
-        const nums = days.map((d) => Number(d[k])).filter((n) => n > 0 && Number.isFinite(n));
-        return nums.length ? (nums.reduce((a, b) => a + b) / nums.length).toFixed(1) : '';
-      }),
-  );
+export function weightTrend(state, start) {
+  return Array.from({ length: 8 }, (_, i) => {
+    const monday = addDays(weekStart(start), i * 7);
+    const old = weekDays(monday)
+      .map((d) => Number(daily(state, d).weight))
+      .filter((n) => n > 0 && Number.isFinite(n));
+    const value = Number(daily(state, monday).weighIn?.value);
+    return [
+      value > 0 && Number.isFinite(value) ? value.toFixed(2) : '',
+      old.length ? (old.reduce((a, b) => a + b) / old.length).toFixed(1) : '',
+    ];
+  });
 }
 function trend(data, k) {
   const nums = data
@@ -78,7 +81,7 @@ function trend(data, k) {
     row[k] ? [[i * 40 + 20, 47 - (38 * (row[k] - low)) / range, row[k]]] : [],
   );
   return (
-    `<h3>${k ? 'Waist · in' : 'Weight · lb'}</h3>` +
+    `<h3>${k ? 'Historical daily averages · lb' : 'Weekly measurements · lb'}</h3>` +
     (points.length
       ? `<svg viewBox="0 0 320 82" role="img" aria-label="Weekly averages: ${data.map((r) => r[k] || 'missing').join(', ')}"><polyline stroke="#155343" stroke-width="2" fill="none" points="${points.map(([x, y]) => x + ',' + y).join(' ')}"/>${points.map(([x, y, v]) => `<circle fill="#155343" cx="${x}" cy="${y}" r="4"/><text x="${x}" y="63" text-anchor="middle" font-size="11">${v}</text>`).join('')}${data.map((_, i) => `<text x="${20 + 40 * i}" y="79" text-anchor="middle" font-size="10">W${i + 1}</text>`).join('')}</svg>`
       : '<small>No entries yet.</small>')
@@ -111,7 +114,7 @@ function startClock() {
     }, 250);
 }
 
-export function workoutView({ state, date, today, head, esc, save, go, root }) {
+export function workoutView({ state, date, today, esc, save, go, root }) {
   const cfg = state.settings.workout || {},
     start = cfg.start || weekStart(today),
     plan = program({ ...cfg, start }, date);
@@ -122,7 +125,9 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
     log = logs[active];
   const stats = weekly(state.days, date);
   const field = (key, label, v = '', type = 'text') =>
-    `<label>${label}<input aria-label="${label}" data-field="${key}" data-focus-key="gym-${key}" value="${esc(v)}" ${type === 'pain' ? 'type="number" min="0" max="10" inputmode="numeric"' : type === 'number' ? 'inputmode="decimal"' : `type="${type}"`}></label>`;
+    type === 'pain'
+      ? `<button data-gym="pain" data-path="${key}" data-value="${esc(v)}">${label} · ${esc(v || '—')}</button>`
+      : `<label>${label}<input aria-label="${label}" data-field="${key}" data-focus-key="gym-${key}" value="${esc(v)}" ${`type="${type}"`}></label>`;
   const update = (fn, paint = true) =>
     save((data) => {
       const record = (d) =>
@@ -137,72 +142,198 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
   const current = log ? progress(log) : null;
   const movement = (id) => exercises[log.moves[id]?.swap || id];
   const rest = (id) => cfg.rest?.[movement(id).id] ?? movement(id).defaultRestSec;
+  const monday = weekStart(date);
+  const valid = week >= 1 && week <= 8;
+  const planned = valid ? sessions[weekday(date) - 1] : '-';
+  const primary = planned === '-' ? 'R' : planned;
+  const format = (d) =>
+    new Date(d).toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+  const weigh = daily(state, monday).weighIn || {};
   function overview() {
-    let streak = 0;
-    for (
-      let d = daily(state, date).logs?.R?.completionPct === 100 ? date : addDays(date, -1);
-      daily(state, d).logs?.R?.completionPct === 100;
-      d = addDays(d, -1)
-    )
-      streak++;
-    const valid = week >= 1 && week <= 8,
-      scheduled = sessions[weekday(date) - 1],
-      data = averages(state, start);
-    const pending = Object.keys(state.days)
-      .filter((d) => isDate(d) && d !== date && daily(state, d).active)
-      .sort()
-      .reverse();
-    const prompt = Object.keys(state.days).filter(
+    const future = date > today;
+    const action = (id, main = false) => {
+      const l = logs[id];
+      if (future && !l) return '';
+      const text = l?.finishedAt ? 'Review · ' + health(l) : l ? 'Resume' : 'Start';
+      return btn(
+        'open:' + id,
+        main
+          ? text + (l?.finishedAt ? '' : id === 'R' ? ' daily reset' : ' workout')
+          : titles[id] + ' · ' + text,
+        main,
+      );
+    };
+    const due = Object.keys(state.days).filter(
       (d) =>
         isDate(d) &&
         d < today &&
         values(daily(state, d).logs || {}).some((l) => l.finishedAt && l.sessionId !== 'R' && !l.nextHeel),
     );
-    const sessionButton = (id) =>
-      btn(
-        'open:' + id,
-        `${id === 'R' ? '8–12 min' : id} · ${titles[id]} · ${health(logs[id])}`,
-        id === scheduled,
-      );
+    const data = weightTrend(state, start);
+    let streak = 0;
+    for (
+      let d = day.logs?.R?.completionPct === 100 ? date : addDays(date, -1);
+      daily(state, d).logs?.R?.completionPct === 100;
+      d = addDays(d, -1)
+    )
+      streak++;
+    const title = (d) => {
+      const p = program({ ...cfg, start }, d),
+        id = p.sessions[weekday(d) - 1];
+      return id === '-' || p.week < 1 || p.week > 8 ? 'Daily reset' : id + ' — ' + titles[id];
+    };
+    const history = weekDays(date)
+      .map((d) => {
+        const w = daily(state, d);
+        return btn(
+          'date:' + d,
+          format(d) +
+            ' · ' +
+            (w.skipped ? 'Skipped · ' : '') +
+            (values(w.logs || {})
+              .map((l) => l.sessionId + ' ' + health(l))
+              .join(' · ') || '—'),
+        );
+      })
+      .join('');
     return (
-      head('Workout', valid ? 'Week ' + week + ' / 8 · ' + plan.name : 'Outside the eight-week block') +
-      panel(`<header><h2>${valid ? titles[scheduled] || 'Recovery day' : 'Choose a training date'}</h2><strong>${stats.pct}% this week</strong></header>
- ${pending.map((d) => btn('date:' + d, 'Resume · ' + d)).join('')}
- ${prompt.map((d) => field('follow:' + d, 'Heel next morning · ' + addDays(d, 1) + ' /10', '', 'pain')).join('')}
- ${valid && titles[scheduled] ? sessionButton(scheduled) : ''}
- ${sessionButton('R')}
- <small>${streak} day reset streak · ${stats.zone} min Zone 2 · ${stats.vo2} VO₂ sessions</small>
- <div class="gym-week">${sessions
-   .map((id, i) => {
-     const d = weekDays(date)[i];
-     return id === '-'
-       ? ''
-       : btn('date:' + d, DAY_NAMES[i] + ' ' + id + ' · ' + health(daily(state, d).logs?.[id]), d === date);
-   })
-   .join('')}</div>
- <details data-open="sessions"><summary>All sessions & schedule</summary><div class="stack">
- ${Object.keys(titles)
-   .filter((id) => id !== 'R' && (valid || logs[id]))
-   .map(sessionButton)
-   .join('')}
- ${field('start', 'Block starts · Monday', start, 'date')}
- <div class="gym-week">${[...'ABCD'].map((id) => `<label>${id}<select data-field="schedule:${id}">${DAY_NAMES.map((n, i) => `<option value="${i}" ${sessions[i] === id ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div><small>Choosing an occupied day swaps the two sessions.</small></div></details>${safety}`) +
-      panel(`<h2>Daily check-in</h2>${[
-        ['protein', 'Protein · ~150–170 g'],
-        ['walk', 'Post-meal walk or bike · 10 min'],
-        ['sleep', 'Sleep · 7–9 hours'],
-      ]
-        .map(
-          ([id, label]) =>
-            `<label class="check"><input type="checkbox" data-field="day:${id}" ${day[id] ? 'checked' : ''}>${label}</label>`,
-        )
-        .join('')}
- <div class="gym-two">${field('day:weight', 'Weight (lb)', day.weight, 'number')}${field('day:waist', 'Waist at navel (in)', day.waist, 'number')}</div>
- <details data-open="trend"><summary>Weekly averages</summary><div id="gym-trend">${trend(data, 0) + trend(data, 1)}</div></details>
- <details data-open="bench"><summary>Benchmarks · weeks 1 & 8</summary><p>Use the same bike workload both times.</p>
- <div class="gym-bench"><b>Measure</b><b>W1</b><b>W8</b>
- ${metrics.map((m, i) => '<span>' + m + '</span>' + [1, 8].map((n) => field('bench:' + n + ':' + i, '', cfg.bench?.[n]?.metrics[i] ?? (i === 16 ? data[n - 1][0] : '')).replace('aria-label=""', 'aria-label="' + m + ' week ' + n + '"')).join('')).join('')}</div></details>`)
+      `<nav class="gym-nav" aria-label="Workout date"><button aria-label="Previous day" data-gym="date:${addDays(date, -1)}">‹</button>${btn('date:' + today, 'Today')}<button aria-label="Next day" data-gym="date:${addDays(date, 1)}">›</button></nav>
+    <section class="panel stack gym-day">
+    <div class="gym-snap">${[-1, 0, 1]
+      .map((offset) => {
+        const d = addDays(date, offset);
+        return (
+          '<div ' +
+          (offset ? 'aria-hidden="true"' : 'aria-live="polite"') +
+          '><strong>' +
+          format(d) +
+          '</strong><h1>' +
+          title(d) +
+          '</h1></div>'
+        );
+      })
+      .join('')}</div>
+    <small>${valid ? 'Week ' + week + ' / 8 · ' + plan.name : 'Outside the training block'} · ${primary === 'R' ? '8–12' : '60'} min</small>
+    ${day.skipped ? btn('skipday', 'Skipped · Undo') : future ? '<p>Scheduled for ' + format(date) + '</p>' : action(primary, true)}
+    ${primary !== 'R' ? action('R') : ''}
+    ${!day.skipped && !logs[primary]?.finishedAt && !future ? btn('skipday', 'Skip day') : ''}
+    ${due.map((d) => field('follow:' + d, 'Heel next morning · ' + addDays(d, 1) + ' /10', '', 'pain')).join('')}
+    </section>` +
+      (weekStart(today) === monday && !weigh.dismissed && !weigh.value
+        ? panel(
+            '<div class="flex">' +
+              btn('weight', 'Weekly weight · lb') +
+              btn('dismiss', 'Skip this week') +
+              '</div>',
+          )
+        : '') +
+      panel(`<details data-open="extras"><summary>History & more</summary>
+    <details data-open="history"><summary>Weekly history · ${stats.pct}%</summary><div class="stack">
+    <small>${streak} day reset streak · ${stats.zone} min Zone 2 · ${stats.vo2} VO₂ sessions</small>
+    ${history}${Object.keys(logs)
+      .filter((id) => id !== primary && id !== 'R')
+      .map((id) => action(id))
+      .join('')}
+    ${monday <= today ? btn('weight', weigh.value ? 'Edit weekly weight · ' + esc(weigh.value) + ' lb' : 'Enter weekly weight') : ''}
+    ${trend(data, 0)}${data.some((r) => r[1]) ? trend(data, 1) : ''}</div></details>
+    <details data-open="schedule"><summary>Schedule</summary>${field('start', 'Block starts · Monday', start, 'date')}
+    <div class="gym-two">${[...'ABCD'].map((id) => `<label>${id} · ${titles[id]}<select data-field="schedule:${id}">${DAY_NAMES.map((n, i) => `<option value="${i}" ${sessions[i] === id ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div><small>Choosing an occupied day swaps sessions.</small></details>
+    <details data-open="habits"><summary>Optional habits</summary>${[
+      ['protein', 'Protein · ~150–170 g'],
+      ['walk', 'Post-meal walk or bike · 10 min'],
+      ['sleep', 'Sleep · 7–9 hours'],
+    ]
+      .map(
+        ([id, label]) =>
+          `<label class="check"><input type="checkbox" data-field="day:${id}" ${day[id] ? 'checked' : ''}>${label}</label>`,
+      )
+      .join('')}</details>
+    <details data-open="bench"><summary>Benchmarks · weeks 1 & 8</summary><p>Use the same bike workload both times.</p><div class="gym-bench"><b>Measure</b><b>W1</b><b>W8</b>
+    ${metrics.map((m, i) => (!m ? '' : '<span>' + m + '</span>' + [1, 8].map((n) => field('bench:' + n + ':' + i, '', cfg.bench?.[n]?.metrics[i] ?? '').replace('aria-label=""', 'aria-label="' + m + ' week ' + n + '"')).join(''))).join('')}</div></details>
+    <details><summary>Pain rules</summary>${safety}</details></details>`)
     );
+  }
+  function picker(kind, key, el) {
+    const r = kind === 'actual' ? current.rows[key] : null;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'gym-sheet';
+    const range = (n, step = 1) => Array.from({ length: n + 1 }, (_, i) => String(i * step));
+    function select(label, options, value = '') {
+      const opts = new Set(['', ...options, String(value)]);
+      return `<label>${label}<select>${[...opts].map((v) => `<option value="${esc(v)}" ${v === String(value) ? 'selected' : ''}>${esc(v || '—')}</option>`).join('')}</select></label>`;
+    }
+    const amount = (label, value, weight = false) => {
+      const [lb, fraction] = String(value ?? '').split('.');
+      return (
+        '<div class="gym-two">' +
+        select(label, weight ? range(800) : ['Bodyweight', ...range(1200)], lb) +
+        select(
+          'Fraction',
+          weight
+            ? range(9)
+                .slice(1)
+                .map((n) => '.' + n)
+            : ['.25', '.5', '.75'],
+          fraction ? '.' + fraction : '',
+        ) +
+        '</div>'
+      );
+    };
+    const timed = r?.seconds;
+    const content = r
+      ? (timed
+          ? '<div class="gym-two">' +
+            select('Minutes', range(90), r.actual ? Math.floor(r.actual / 60) : '') +
+            select('Seconds', range(59), r.actual ? r.actual % 60 : '') +
+            '</div>'
+          : select('Reps', range(150), r.actual)) + amount('Load · lb', r.load)
+      : kind === 'weight'
+        ? amount('Weight · lb', weigh.value, true)
+        : kind === 'rest'
+          ? select('Seconds', range(180, 5), rest(key))
+          : select('Pain /10', range(10), el.dataset.value);
+    dialog.innerHTML = `<form method="dialog" class="stack"><h2 id="gym-title">${r ? movement(r.id).name + ' · ' + r.set : kind === 'weight' ? 'Weekly weight' : kind === 'rest' ? 'Rest' : esc(el.textContent)}</h2>${content}<div class="flex"><button value="cancel">Cancel</button><button value="clear">Clear</button><button class="primary" value="done">Done</button></div></form>`;
+    dialog.setAttribute('aria-labelledby', 'gym-title');
+    document.body.append(dialog);
+    dialog.onclose = () => {
+      const result = dialog.returnValue,
+        inputs = [...dialog.querySelectorAll('select')].map((s) => (result === 'clear' ? '' : s.value));
+      dialog.remove();
+      if (!['clear', 'done'].includes(result)) return;
+      const [whole, part] = inputs.slice(-2);
+      const load =
+        whole === 'Bodyweight' ? whole : whole || part ? String(Number(whole) + Number(part || 0)) : '';
+      update((w, c, l, record) => {
+        if (kind === 'weight')
+          record(monday).weighIn = { value: Number(load) > 0 ? load : '', dismissed: !(Number(load) > 0) };
+        else if (kind === 'rest') {
+          c.rest ??= {};
+          if (inputs[0] === '') delete c.rest[key];
+          else c.rest[key] = Number(inputs[0]);
+        } else if (r) {
+          const row = (l.setLogs[key] ??= {});
+          row.actual = timed
+            ? inputs[0] || inputs[1]
+              ? String(Number(inputs[0]) * 60 + Number(inputs[1]))
+              : ''
+            : inputs[0];
+          row.load = load;
+        } else {
+          const [scope, id, k] = el.dataset.path.split(':');
+          if (scope === 'log') l[id] = inputs[0];
+          if (scope === 'move') (l.moves[id] ??= { site: 'Heel' })[k] = inputs[0];
+          if (scope === 'follow')
+            for (const item of values(record(id).logs))
+              if (item.finishedAt && item.sessionId !== 'R') item.nextHeel = inputs[0];
+        }
+      });
+    };
+    dialog.showModal();
   }
   function summary() {
     return panel(`<header><h1>${current.pct}% complete</h1><strong>${clock(Math.floor(((log.finishedAt || log.review) - log.startedAt) / 1000))}</strong></header>
@@ -211,7 +342,7 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
  ${active === 'R' ? '' : '<small>Next morning heel check · ' + addDays(date, 1) + '</small>'}
  ${active !== 'R' && date < today ? field('log:nextHeel', 'Next morning heel /10', log.nextHeel, 'pain') : ''}
  ${field('log:heel', 'Morning heel /10', log.heel, 'pain')}${field('log:notes', 'Session notes', log.notes)}
- ${current.rows.map((r, i) => (r.checkedAt ? `<p>${exercises[r.exerciseId].name} · ${r.set} · ${esc(r.actual || r.target)}${r.actual && r.seconds ? 's' : ''} · ${esc(r.load || '—')} lb</p>` : '')).join('')}
+ ${current.rows.map((r, i) => (r.checkedAt ? `<p>${exercises[r.exerciseId].name} · ${r.set} · ${esc(r.actual || 'Target ' + r.target)}${r.actual && r.seconds ? 's' : ''} · ${esc(r.load === 'Bodyweight' ? r.load : r.load ? r.load + ' lb' : '—')}</p>` : '')).join('')}
  ${Object.entries(log.moves)
    .map(
      ([id, m]) =>
@@ -236,13 +367,12 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
         m = log.moves[id] || {},
         media = e.media,
         first = rows[indices[0]];
-      const visual =
-        media.type === 'video'
-          ? `<a target="_blank" rel="noopener" href="${esc(media.url)}">${media.thumbnailUrl.startsWith('#') ? diagram(e.id, media.altText) : `<img src="${esc(media.thumbnailUrl)}" alt="${esc(media.altText)}">`}Watch video</a>`
-          : `<button data-gym="zoom:${e.id}">${diagram(e.id, media.altText)}</button>`;
-      return `<div class="gym-info"><div>${visual}<small>${media.type === 'diagram' ? 'Diagram · ' : ''}${esc(media.sourceName)}</small></div><div><h3>${first.optional ? 'Optional · ' : ''}${e.name}</h3><strong>${indices.length} × ${first.target.replace(/ (left|right)$/, ' alternating').split(' · ')[0]} · RIR ${first.rir}</strong><p>${e.cues.join('. ')}.</p></div></div>
- <details data-open="edit-${indices[0]}"><summary>${m.skip ? 'Skipped · ' : ''}Rest ${rest(id)}s · Notes · Pain ${esc(m.pain)} ${exercises[id].substitutions.length ? '· Swap' : ''}</summary>
- <div class="gym-two">${field('rest:' + e.id, 'Rest (s)', rest(id), 'number')}${field('move:' + id + ':notes', 'Notes', m.notes)}
+      const visual = media
+        ? `<div><a class="gym-demo" target="_blank" rel="noopener noreferrer" href="${media.url}"><img alt="${esc(media.altText)}" loading="lazy" src="${media.thumbnailUrl}"><span>Watch demo ↗</span></a><small>YouTube · ${esc(media.sourceName)} · Online</small>${media.note ? '<p>' + esc(media.note) + '</p>' : ''}</div>`
+        : '<small>Demo pending verification</small>';
+      return `<div class="gym-info">${visual}<div><h3>${first.optional ? 'Optional · ' : ''}${e.name}</h3><strong>${indices.length} × ${first.target.replace(/ (left|right)$/, ' alternating').split(' · ')[0]}${first.rir === '—' ? '' : ' · RIR ' + first.rir}</strong><p>${e.cues.join('. ')}.</p></div></div>
+ <details data-open="edit-${indices[0]}"><summary>${m.skip ? 'Skipped · ' : ''}More · Rest ${rest(id)}s${m.pain ? ' · Pain ' + esc(m.pain) + '/10' : ''}</summary>
+ <div class="gym-two">${btn('rest:' + e.id, 'Rest · ' + rest(id) + 's')}${field('move:' + id + ':notes', 'Notes', m.notes)}
  <label>Pain site<select data-field="move:${id}:site">${['Heel', 'Shoulder', 'Other'].map((s) => '<option ' + (s === m.site ? 'selected' : '') + '>' + s + '</option>').join('')}</select></label>${field('move:' + id + ':pain', 'Pain /10', m.pain, 'pain')}
  ${btn('skip:' + id, m.skip ? 'Restore' : 'Skip exercise')}${exercises[id].substitutions.map((sub) => btn('swap:' + id, 'Swap · ' + exercises[m.swap ? id : sub].name)).join('')}</div></details>`;
     }
@@ -251,17 +381,17 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
         name = (exercises[r.exerciseId] || movement(r.id)).name;
       if (log.moves[r.id]?.skip && !r.checkedAt) return '';
       return `<div class="gym-set ${i === next ? 'now' : ''}"><label class="check"><input type="checkbox" data-set="${i}" data-focus-key="gym-check-${i}" aria-label="${name} set ${r.set} ${r.target}" ${r.checkedAt ? 'checked' : ''}><span>${r.group ? name + ' · ' : ''}Set ${r.set} · ${r.target}</span></label>
- ${field('set:' + i + ':actual', r.seconds ? 'Sec' : 'Reps', r.actual, 'number').replace('aria-label=', 'placeholder="' + (r.seconds || '—') + '" aria-label=')}${field('set:' + i + ':load', 'Lb', r.load, 'number')}
+ ${btn('actual:' + i, esc([r.actual ? r.actual + (r.seconds ? 's' : ' reps') : '', r.load === 'Bodyweight' ? r.load : r.load ? r.load + ' lb' : ''].filter(Boolean).join(' · ') || 'Log set'))}
  ${r.seconds && !r.checkedAt ? btn('time:' + i, '▶ ' + r.seconds + 's') : ''}</div>`;
     }
-    return `<section class="panel gym-top"><header><div><strong>W${log.week} · ${titles[active]}</strong><br><span role="timer" aria-label="Elapsed time" id="gym-elapsed" data-start="${Number(log.startedAt)}"></span> / ${active === 'R' ? '12' : '60'} min · ${pct}%</div>${btn('finish', 'Finish', true)}</header><progress max="100" value="${pct}" aria-label="Required sets completed"></progress>
+    return `<section class="panel gym-top"><header><div><strong>${format(date)} · ${titles[active]}</strong><br><span role="timer" aria-label="Elapsed time" id="gym-elapsed" data-start="${Number(log.startedAt)}"></span> / ${active === 'R' ? '12' : '60'} min · ${pct}%</div>${btn('finish', 'Finish', true)}</header><progress max="100" value="${pct}" aria-label="Required sets completed"></progress>
  ${
    t
      ? `<div class="gym-time"><strong role="timer" id="gym-clock" data-end="${Number(t.end)}"></strong> ${work ? movement(rows[idx].id).name + ' · ' + rows[idx].target : 'Rest'}<div role="status" class="sr-only"></div>
  <div class="flex">${btn('minus', '−15s') + btn('plus', '+15s') + btn('stop', 'Skip timer')}</div><small>Next · ${up ? movement(up.id).name + ' ' + up.target : 'Finish'}</small></div>`
      : ''
  }</section>
- ${panel(`<header><h2>${date} · ${phase(log.week).name}</h2>${btn('close', 'Overview')}</header>${safety}<small>RIR = reps left. RPE = effort /10. Check each timed set when done. Optional sets do not affect completion.</small>${btn('jump', next < 0 ? 'Review' : 'Next · ' + movement(rows[next].id).name, true)}`)}
+ ${panel(`<header><h2>Week ${log.week} · ${phase(log.week).name}</h2>${btn('close', 'Overview')}</header>${safety}<small>RIR = reps left. RPE = effort /10. Check each timed set when done. Optional sets do not affect completion.</small>${btn('jump', next < 0 ? 'Review' : 'Next · ' + movement(rows[next].id).name, true)}`)}
  ${groups
    .map(({ indices }) => {
      const group = rows[indices[0]].group,
@@ -294,7 +424,13 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
     const target =
       i < 0 ? root.querySelector('[data-gym="finish"]') : root.querySelector('[data-set="' + i + '"]');
     target?.focus({ preventScroll: true });
-    target?.closest('.gym-set')?.scrollIntoView({ block: 'center' });
+    const row = target?.closest('.gym-set');
+    if (row) {
+      row.scrollIntoView({ block: 'center' });
+      const overlap =
+        root.querySelector('.gym-top').getBoundingClientRect().bottom - row.getBoundingClientRect().top;
+      if (overlap > 0) window.scrollBy(0, -overlap - 12);
+    }
   }
   root.oninput = (event) => {
     const el = event.target;
@@ -319,27 +455,14 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
           c.schedule = a.join('');
           break;
         }
-        case 'rest':
-          (c.rest ??= {})[key] = Math.min(900, Math.max(0, Number(v) || 0));
-          break;
         case 'day':
           w[key] = v;
-          if (['weight', 'waist'].includes(key)) {
-            const data = averages({ ...state, days: { ...state.days, [date]: { workout: w } } }, start);
-            root.querySelector('#gym-trend').innerHTML = trend(data, 0) + trend(data, 1);
-          }
           break;
         case 'log':
           l[key] = v;
           break;
         case 'move':
           (l.moves[key] ??= { site: 'Heel' })[k] = v;
-          break;
-        case 'set':
-          (l.setLogs[key] ??= {})[k] = v;
-          break;
-        case 'follow':
-          for (const item of values(record(key).logs)) if (item.finishedAt) item.nextHeel = v;
           break;
         case 'bench':
           ((c.bench ??= {})[key] ??= { date, metrics: {} }).metrics[k] = v;
@@ -354,26 +477,18 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
       const [action, key] = (el.dataset.gym || 'check').split(':'),
         now = Date.now();
       if (action === 'date') return go(key);
-      if (action === 'zoom') {
-        const d = document.createElement('dialog'),
-          e = exercises[key];
-        d.innerHTML =
-          '<h2>' +
-          e.name +
-          '</h2>' +
-          diagram(key, e.media.altText) +
-          '<p>' +
-          e.cues.join('. ') +
-          '</p><form method="dialog"><button>Close</button></form>';
-        d.onclose = () => d.remove();
-        document.body.append(d);
-        d.showModal();
-        return;
-      }
+      if (['actual', 'rest', 'weight', 'pain'].includes(action)) return picker(action, key, el);
+      if (action === 'open' && date > today && !logs[key]) return;
       if (action === 'jump' && current.next >= 0) return focusNext(current.next);
       let next;
-      update((w, c, l) => {
+      update((w, c, l, record) => {
         switch (action) {
+          case 'dismiss':
+            record(monday).weighIn = { dismissed: true };
+            break;
+          case 'skipday':
+            w.skipped = !w.skipped;
+            break;
           case 'open':
             w.active = key;
             w.logs[key] ??= {
@@ -437,7 +552,21 @@ export function workoutView({ state, date, today, head, esc, save, go, root }) {
   };
   const reopening = log && !log.review && !root.querySelector('#gym');
   queueMicrotask(() => {
+    if (typeof document === 'undefined') return;
     startClock();
+    const strip = root.querySelector('.gym-snap');
+    if (strip) {
+      strip.scrollLeft = strip.clientWidth;
+      let timer;
+      strip.onscroll = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!strip.isConnected || !strip.clientWidth) return;
+          const diff = Math.round(strip.scrollLeft / strip.clientWidth) - 1;
+          if (diff) go(addDays(date, diff));
+        }, 140);
+      };
+    }
     if (reopening && current.rows.some((r) => r.checkedAt)) focusNext(current.next);
   });
   return '<div id="gym">' + (!log ? overview() : log.review ? summary() : run()) + '</div>';
